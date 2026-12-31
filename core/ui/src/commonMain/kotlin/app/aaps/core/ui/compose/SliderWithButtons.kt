@@ -16,7 +16,6 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -243,7 +242,7 @@ fun SliderWithButtons(
 
             if (showSlider) {
                 // Non-Linear Slider
-                Slider(
+                ValueSlider(
                     value = dragValue?.let { valueToPosition(it) } ?: currentPosition,
                     onValueChange = { newPos ->
                         val newValue = positionToValue(newPos)
@@ -311,7 +310,7 @@ fun SliderWithButtons(
                     color = MaterialTheme.colorScheme.primary,
                     textAlign = TextAlign.End,
                     modifier = Modifier
-                        .widthIn(min = if (asDuration || valueFormat != null || resolvedUnitLabel.isNotEmpty()) 70.dp else 40.dp)
+                        .widthIn(min = 70.dp)
                         // Opens the input dialog. Said as "Max bolus: 3 U, button" rather than a bare "3 U".
                         .then(if (enabled) Modifier.clickable(role = Role.Button) { showDialog = true } else Modifier)
                         .then(

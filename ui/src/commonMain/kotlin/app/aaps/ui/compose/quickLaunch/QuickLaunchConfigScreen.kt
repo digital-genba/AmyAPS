@@ -24,7 +24,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.Scaffold
@@ -41,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -48,6 +48,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.aaps.core.data.configuration.Constants
 import app.aaps.core.interfaces.navigation.ElementCategory
 import app.aaps.core.ui.CoreUiStrings
+import app.aaps.core.ui.compose.AapsListItem
 import app.aaps.core.ui.compose.AapsTopAppBar
 import app.aaps.core.ui.compose.NumberInputRow
 import app.aaps.core.ui.compose.TonalIcon
@@ -340,7 +341,7 @@ private fun SelectedActionItem(
     dragModifier: Modifier
 ) {
     val color = resolveActionColor(item)
-    ListItem(
+    AapsListItem(
         headlineContent = {
             Text(text = item.label, color = color)
         },
@@ -404,7 +405,7 @@ private fun AvailableActionItem(
     modifier: Modifier = Modifier
 ) {
     val color = resolveActionColor(item)
-    ListItem(
+    AapsListItem(
         modifier = modifier,
         headlineContent = {
             Text(text = item.label, color = color)
@@ -480,7 +481,15 @@ private fun ProfilePresetDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(percentage, durationMinutes) }) {
+            // Read here, inside the dialog: it has its own window, and with it its own focus manager. Clearing the
+            // focus commits the field the user is still typing in, brought into its range. Without it OK saved the
+            // last value that was in range: 2000 after "20000" was typed with a limit of 10080, while the field
+            // showed an error.
+            val focusManager = LocalFocusManager.current
+            TextButton(onClick = {
+                focusManager.clearFocus()
+                onConfirm(percentage, durationMinutes)
+            }) {
                 Text(stringResource(CoreUiStrings.ok))
             }
         },

@@ -7,6 +7,7 @@ import app.aaps.core.data.model.CA
 import app.aaps.core.data.model.CAL
 import app.aaps.core.data.model.EB
 import app.aaps.core.data.model.EPS
+import app.aaps.core.data.model.PS
 import app.aaps.core.data.model.GV
 import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.model.HR
@@ -121,6 +122,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.max
 
 /**
@@ -394,11 +396,17 @@ class OverviewDataCacheImpl(
             // TT and EPS chip observers are handled below in Category B reactive graph observers
             // RM chip observer is also handled below in Category B
 
-            // Refresh trend arrow after bucketed data is created (bucketed data is ready after this event)
+            // Refresh trend arrow after bucketed data is created (bucketed data is ready after this event).
+            // This event comes with every new BG, so the TBR chip is read again here too. Two changes of
+            // the chip write nothing to the database, so no observer below sees them (#5744):
+            // - The scheduled basal changes during the day. The percent is a share of that basal.
+            // - A TBR starts. A pump clock ahead of the phone gives the row a start in the future, and the
+            //   read after the write can come before that start and find no TBR.
             scope.launch {
                 rxBus.toFlow(EventBucketedDataCreated::class).collect {
-                    aapsLogger.debug(LTag.UI, "Bucketed data created, refreshing BgInfo for trend arrow")
+                    aapsLogger.debug(LTag.UI, "Bucketed data created, refreshing BgInfo for trend arrow and TBR")
                     updateBgInfoFromDatabase()
+                    updateTbrFromDatabase()
                 }
             }
 
@@ -502,7 +510,7 @@ class OverviewDataCacheImpl(
                         .collect { updateTempTargetFromDatabase() }
                 }
             }
-            // EPS changes affect EPS graph, profile chip, TT chip, target line, and basal
+            // EPS changes affect EPS graph, profile chip, TT chip, TBR chip, target line, and basal
             scope.launch {
                 persistenceLayer.observeChanges(EPS::class)
                     .compensateForClockSkew(config, dateUtil)
@@ -512,9 +520,20 @@ class OverviewDataCacheImpl(
                         delay(500) // Allow ProfileFunctionImpl cache invalidation
                         updateProfileFromDatabase()
                         updateTempTargetFromDatabase()
+                        // The TBR chip shows a share of the profile basal. A new profile changes that share
+                        // while the TBR row stays the same, so the TB observer below does not run. Without
+                        // this call a TBR in U/h kept the percent of the old profile until its end (#5744).
+                        updateTbrFromDatabase()
                         rebuildTargetLine()
                         rebuildBasalGraph()
                     }
+            }
+            // How long a temporary switch lasts is in the PS, not the EPS: a PS made longer or shorter writes no EPS
+            scope.launch {
+                persistenceLayer.observeChanges(PS::class)
+                    .compensateForClockSkew(config, dateUtil)
+                    .debounce(300)
+                    .collect { updateProfileFromDatabase() }
             }
 
             // Observe basal-related DB changes
@@ -676,8 +695,7 @@ class OverviewDataCacheImpl(
                 state = TempTargetState.ACTIVE,
                 timestamp = tempTarget.timestamp,
                 duration = tempTarget.duration,
-                reason = tempTarget.reason,
-                recordId = tempTarget.id
+                reason = tempTarget.reason
             )
         } else {
             // No active TT - check profile
@@ -716,10 +734,12 @@ class OverviewDataCacheImpl(
 
         if (profile is ProfileSealed.EPS) {
             val eps = profile.value
-            isModified = eps.originalPercentage != 100 || eps.originalTimeshift != 0L || eps.originalDuration != 0L
+            // The EPS has no duration: a temporary switch is the requested one, with its own start and end
+            val temporary = profileFunction.getRequestedProfile()?.takeIf { it.duration > 0 }
+            isModified = eps.originalPercentage != 100 || eps.originalTimeshift != 0L || temporary != null
             percentage = eps.originalPercentage
-            timestamp = eps.timestamp
-            duration = eps.originalDuration
+            timestamp = temporary?.timestamp ?: eps.timestamp
+            duration = temporary?.duration ?: 0L
         }
 
         _profileFlow.value = ProfileDisplayData(
@@ -728,8 +748,7 @@ class OverviewDataCacheImpl(
             isModified = isModified,
             percentage = percentage,
             timestamp = timestamp,
-            duration = duration,
-            originalPsId = (profile as? ProfileSealed.EPS)?.value?.originalPsId
+            duration = duration
         )
     }
 
@@ -782,12 +801,15 @@ class OverviewDataCacheImpl(
         }
         // Pull timing from the active TB row for expiry detection on ticks. Extended boluses
         // converted to TBR (EB-as-TB) won't have a TB row; state is still correct but the
-        // ViewModel won't auto-refresh on expiry — the next TB/EB DB event catches it.
+        // ViewModel won't auto-refresh on expiry — the next TB DB event or BG catches it.
         val activeTb = if (state != TbrState.NONE) persistenceLayer.getTemporaryBasalActiveAt(now) else null
         _tbrFlow.value = TbrDisplayData(
             state = state,
             timestamp = activeTb?.timestamp ?: 0L,
-            duration = activeTb?.duration ?: 0L
+            duration = activeTb?.duration ?: 0L,
+            // From the actual rate and the profile basal, so it is the same for pumps that set a TBR
+            // in % and in U/h
+            percent = if (state != TbrState.NONE && basalData.basal > 0.0) (basalData.tempBasalAbsolute / basalData.basal * 100).roundToInt() else null
         )
     }
 
@@ -1014,7 +1036,7 @@ class OverviewDataCacheImpl(
             }
     }
 
-    private suspend fun rebuildRunningModeGraph() = runningModeRebuildMutex.withLock {
+    private suspend fun rebuildRunningModeGraph(): Unit = runningModeRebuildMutex.withLock {
         val (fromTime, toTime) = graphTimeRange() ?: return
         val endTime = graphEndTime(toTime)
 
@@ -1045,7 +1067,7 @@ class OverviewDataCacheImpl(
         _runningModeGraphFlow.value = RunningModeGraphData(segments = mergeRunningModeSegments(samples, endTime))
     }
 
-    private suspend fun rebuildTargetLine() = targetLineRebuildMutex.withLock {
+    private suspend fun rebuildTargetLine(): Unit = targetLineRebuildMutex.withLock {
         val (fromTime, toTime) = graphTimeRange() ?: return
         val profile = profileFunction.getProfile() ?: return
         val endTime = graphEndTime(toTime)
@@ -1080,7 +1102,7 @@ class OverviewDataCacheImpl(
      * the freshest range always wins. Reading the range before taking the lock would leave the bug
      * in place.
      */
-    private suspend fun rebuildBasalGraph() = basalRebuildMutex.withLock {
+    private suspend fun rebuildBasalGraph(): Unit = basalRebuildMutex.withLock {
         val (fromTime, toTime) = graphTimeRange() ?: return
         val endTime = graphEndTime(toTime)
         val profileBasal = mutableListOf<GraphDataPoint>()

@@ -17,13 +17,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.aaps.core.keys.interfaces.TextRef
 import app.aaps.core.ui.compose.consumeOverscroll
+import app.aaps.core.ui.compose.rememberFullSheetState
 import app.aaps.core.ui.compose.stringResource
 import app.aaps.plugins.automation.AutomationStrings
 import app.aaps.plugins.automation.actions.Action
@@ -42,6 +42,7 @@ import app.aaps.plugins.automation.actions.ActionSettingsExport
 import app.aaps.plugins.automation.actions.ActionSmoothingChange
 import app.aaps.plugins.automation.actions.ActionStartTempTarget
 import app.aaps.plugins.automation.actions.ActionStopProcessing
+import app.aaps.plugins.automation.actions.ActionStopScene
 import app.aaps.plugins.automation.actions.ActionStopTempTarget
 import app.aaps.plugins.automation.compose.iconColor
 import kotlin.reflect.KClass
@@ -69,6 +70,7 @@ private fun actionCategoryOf(cls: KClass<*>): ActionCategory = when (cls) {
     ActionRunAutotune::class -> ActionCategory.Loop
 
     ActionRunScene::class,
+    ActionStopScene::class,
     ActionEnableScene::class,
     ActionDisableScene::class -> ActionCategory.Scenes
 
@@ -108,7 +110,7 @@ fun ChooseActionSheet(
     onPick: (ActionOption) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberFullSheetState()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,

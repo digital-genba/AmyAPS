@@ -58,9 +58,9 @@
     <string name="carelevo_insulin_refill_step1">1. Fjern beskyttelsespapiret fra patchpakningen.</string>
     <string name="carelevo_insulin_refill_step2">2. Desinfiser gummiproppen på insulinhetteglasset med en spritserviett.</string>
     <string name="carelevo_insulin_refill_step3">3. Fjern beskyttelseshetten på insulinsprøyten ved å trekke den rett av.</string>
-    <string name="carelevo_insulin_refill_step4">4. Trekk sprøytestempelet tilbake slik at sprøyten fylles med omtrent 2 mL luft.</string>
+    <string name="carelevo_insulin_refill_step4">4. Trekk sprøytestempelet tilbake slik at sprøyten fylles med omtrent 1 mL luft.</string>
     <string name="carelevo_insulin_refill_step5">5. Stikk den luftfylte sprøyten inn i insulinhetteglasset og sprøyt luften inn i hetteglasset.</string>
-    <string name="carelevo_insulin_refill_step6">6. Mens sprøyten fortsatt står i hetteglasset, snu både hetteglasset og sprøyten opp ned, og bruk trykket til å fylle sprøyten med omtrent 2 mL insulin.</string>
+    <string name="carelevo_insulin_refill_step6">6. Mens sprøyten fortsatt står i hetteglasset, snu både hetteglasset og sprøyten opp ned, og bruk trykket til å fylle sprøyten med omtrent 1 mL insulin.</string>
     <string name="carelevo_insulin_refill_step7">7. Før sprøytenålen loddrett inn i patchens insulinpåfyllingsport (①) til den når bunnen. Trekk stempelet helt opp, og slipp det deretter. Fjern sprøyten fra påfyllingsporten.</string>
     <string name="carelevo_insulin_refill_step8">8. Hold sprøyten loddrett og bank forsiktig på siden slik at alle luftbobler samler seg øverst.</string>
     <string name="carelevo_insulin_refill_step9">9. Stikk nålen tilbake i insulinhetteglasset, sprøyt all luften inn i hetteglasset, og trekk deretter opp den mengden insulin du skal bruke i patchens bruksperiode.</string>
@@ -76,7 +76,7 @@
     <string name="carelevo_low_reservoir_reminders_title_value">Varselinnstilling for lite insulin</string>
     <string name="carelevo_patch_expiration_reminders_title_value">Varselinnstilling for patchbruk</string>
     <string name="carelevo_title_fill_insulin">Fyll patch med insulin</string>
-    <string name="carelevo_notice_fill_insulin_amount" comment="%1$d=minimum fill amount in units (e.g. 50), %2$d=maximum fill amount in units (e.g. 300)">Fyll patchen med insulin (%1$d–%2$d E), og ta hensyn til bruksperioden (opptil 168 timer). Trykk på [Fyllmengde] for insulinet som er fylt på.</string>
+    <string name="carelevo_notice_fill_insulin_amount" comment="%1$d=minimum fill amount in units (e.g. 50), %2$d=maximum fill amount in units (e.g. 300)">Fyll patchen med insulin (%1$d–%2$d E), og ta hensyn til bruksperioden (opptil 168 timer). Trykk deretter på [Neste] og angi mengden insulin du fylte på.</string>
     <string name="carelevo_patch_step_1">TRINN 1.</string>
     <string name="carelevo_patch_step_2">TRINN 2.</string>
     <string name="carelevo_patch_step_3">TRINN 3.</string>
@@ -94,7 +94,7 @@
     <string name="carelevo_patch_attach_step1_title">Desinfiser patchstedet</string>
     <string name="carelevo_patch_attach_step1_desc">Rengjør grundig med en spritserviett.</string>
     <string name="carelevo_patch_attach_step2_title">Fjern beskyttelsesfilmen</string>
-    <string name="carelevo_patch_attach_step2_desc">Ta patchen ut av pakningen og fjern nålehetten.</string>
+    <string name="carelevo_patch_attach_step2_desc">Trekk beskyttelsesfilmen av limsiden på patchen.</string>
     <string name="carelevo_patch_attach_step3_title">Fest patch</string>
     <string name="carelevo_patch_attach_step3_desc">Fest patchen på huden med det merkede punktet vendt opp.</string>
     <string name="carelevo_patch_attach_step4_desc">Trykk på Neste etter at du har festet patchen.</string>
@@ -111,7 +111,7 @@
     <string name="carelevo_dialog_patch_activation_cancel_title">Avbryt aktivering av patch?</string>
     <string name="carelevo_dialog_patch_activation_cancel_desc">Hvis du trykker på [OK], forkastes det du har angitt.</string>
     <string name="carelevo_dialog_patch_connect_message_title">Hvis patchen som er funnet nedenfor, er riktig, trykker du på Bekreft-knappen.</string>
-    <string name="carelevo_dialog_patch_connect_needle_injected">Nåleinnsetting fullført og applikator fjernes</string>
+    <string name="carelevo_dialog_patch_connect_needle_injected">Nålen er satt inn. Fjern applikatoren.</string>
     <string name="carelevo_dialog_connect_detached">Applikator fjernet</string>
     <string name="carelevo_dialog_connect_detach_applicator_guide">Trykk på gripeflatene på begge sider av applikatoren for å løsne den fra patchen,\nog trykk deretter på knappen «Applikator fjernet». Insulinleveringen starter.</string>
     <!-- Connection -->

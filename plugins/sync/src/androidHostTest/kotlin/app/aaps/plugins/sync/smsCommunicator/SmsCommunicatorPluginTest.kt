@@ -43,6 +43,7 @@ import app.aaps.plugins.sync.smsCommunicator.otp.OneTimePasswordValidationResult
 import app.aaps.shared.tests.TestBaseWithProfile
 import app.aaps.shared.tests.generatedTextResolver
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -66,6 +67,7 @@ import org.mockito.kotlin.verifyBlocking
 import org.mockito.kotlin.whenever
 
 @Suppress("SpellCheckingInspection")
+@OptIn(ExperimentalCoroutinesApi::class)
 class SmsCommunicatorPluginTest : TestBaseWithProfile() {
 
     @Mock lateinit var constraintChecker: ConstraintsChecker
@@ -617,6 +619,18 @@ class SmsCommunicatorPluginTest : TestBaseWithProfile() {
 
         assertThat(smsCommunicatorPlugin.messages[3].text).isEqualTo("Loop suspended")
         assertThat(lastAction()).isEqualTo(BatchAction.RunningMode(RM.Mode.SUSPENDED_BY_USER, 180))
+    }
+
+    /** An old BG with decimals is shown as AAPS shows a BG, rounded, not as the bare number "121.8" (#5639). */
+    @Test fun lastBgIsFormattedLikeTheActualBg() = runTest {
+        val reading = GV(raw = 0.0, noise = 0.0, value = 121.8, timestamp = 1514766900000, sourceSensor = SourceSensor.UNKNOWN, trendArrow = TrendArrow.FLAT)
+        whenever(autosensDataStore.lastBg()).thenReturn(InMemoryGlucoseValue.fromGv(reading))
+
+        smsCommunicatorPlugin.messages = ArrayList()
+        smsCommunicatorPlugin.processSms(Sms("1234", "BG"))
+
+        assertThat(smsCommunicatorPlugin.messages[1].text).contains("Last BG: 122")
+        assertThat(smsCommunicatorPlugin.messages[1].text).doesNotContain("121.8")
     }
 
     @Test fun processProfileTest() = runTest {

@@ -17,18 +17,24 @@ import app.aaps.wear.complications.CobIconComplication
 import app.aaps.wear.complications.CobIobComplication
 import app.aaps.wear.complications.ComplicationTapActivity
 import app.aaps.wear.complications.CwfAmbientBgComplication
+import app.aaps.wear.complications.circle.GlucoseCircleAmbientComplication
+import app.aaps.wear.complications.circle.GlucoseCircleComplication
 import app.aaps.wear.complications.CwfAmbientStatusComplication
 import app.aaps.wear.complications.CwfImageComplication
+import app.aaps.wear.complications.InsulinNowComplication
 import app.aaps.wear.complications.IobDetailedComplication
 import app.aaps.wear.complications.IobIconComplication
 import app.aaps.wear.complications.LongStatusComplication
 import app.aaps.wear.complications.LongStatusFlippedComplication
+import app.aaps.wear.complications.OverviewCobComplication
+import app.aaps.wear.complications.OverviewIobComplication
 import app.aaps.wear.complications.RunningModeComplication
 import app.aaps.wear.complications.SgvComplication
 import app.aaps.wear.complications.SgvComplicationExt1
 import app.aaps.wear.complications.SgvComplicationExt2
 import app.aaps.wear.complications.SgvLargeComplication
 import app.aaps.wear.complications.TargetComplication
+import app.aaps.wear.complications.ReservoirComplication
 import app.aaps.wear.complications.UploaderBatteryComplication
 import app.aaps.wear.complications.WallpaperDarkComplication
 import app.aaps.wear.complications.WallpaperGrayComplication
@@ -46,7 +52,10 @@ import app.aaps.wear.interaction.actions.ProfileSwitchActivity
 import app.aaps.wear.interaction.actions.QuickSnoozeActivity
 import app.aaps.wear.interaction.actions.RunningModePickerActivity
 import app.aaps.wear.interaction.actions.RunningModeTimedActivity
+import app.aaps.wear.interaction.actions.SceneChangeActivity
+import app.aaps.wear.interaction.actions.ScenePickerActivity
 import app.aaps.wear.interaction.actions.TempTargetActivity
+import app.aaps.wear.interaction.actions.TempTargetPickerActivity
 import app.aaps.wear.interaction.actions.TreatmentActivity
 import app.aaps.wear.interaction.actions.WizardActivity
 import app.aaps.wear.interaction.activities.BgGraphActivity
@@ -54,7 +63,9 @@ import app.aaps.wear.interaction.activities.CwfRenderPreviewActivity
 import app.aaps.wear.interaction.activities.LoopStatusActivity
 import app.aaps.wear.interaction.menus.FillMenuActivity
 import app.aaps.wear.interaction.menus.MainMenuActivity
+import app.aaps.wear.interaction.menus.ManageMenuActivity
 import app.aaps.wear.interaction.menus.PreferenceMenuActivity
+import app.aaps.wear.interaction.menus.TreatmentMenuActivity
 import app.aaps.wear.interaction.menus.StatusMenuActivity
 import app.aaps.wear.interaction.menus.TileMenuActivity
 import app.aaps.wear.tile.ActionsTileService
@@ -132,6 +143,18 @@ object WearMemberInjectors {
     @IntoMap
     @ClassKey(BgGraphComplication::class)
     fun bindBgGraphComplication(injector: MembersInjector<BgGraphComplication>): MembersInjector<*> = injector
+
+    @Provides
+    @FeatureMemberInjectors
+    @IntoMap
+    @ClassKey(GlucoseCircleComplication::class)
+    fun bindGlucoseCircleComplication(injector: MembersInjector<GlucoseCircleComplication>): MembersInjector<*> = injector
+
+    @Provides
+    @FeatureMemberInjectors
+    @IntoMap
+    @ClassKey(GlucoseCircleAmbientComplication::class)
+    fun bindGlucoseCircleAmbientComplication(injector: MembersInjector<GlucoseCircleAmbientComplication>): MembersInjector<*> = injector
 
     @Provides
     @FeatureMemberInjectors
@@ -329,6 +352,18 @@ object WearMemberInjectors {
     @Provides
     @FeatureMemberInjectors
     @IntoMap
+    @ClassKey(OverviewIobComplication::class)
+    fun bindOverviewIobComplication(injector: MembersInjector<OverviewIobComplication>): MembersInjector<*> = injector
+
+    @Provides
+    @FeatureMemberInjectors
+    @IntoMap
+    @ClassKey(OverviewCobComplication::class)
+    fun bindOverviewCobComplication(injector: MembersInjector<OverviewCobComplication>): MembersInjector<*> = injector
+
+    @Provides
+    @FeatureMemberInjectors
+    @IntoMap
     @ClassKey(LongStatusComplication::class)
     fun bindLongStatusComplication(injector: MembersInjector<LongStatusComplication>): MembersInjector<*> = injector
 
@@ -391,6 +426,36 @@ object WearMemberInjectors {
     @IntoMap
     @ClassKey(RunningModePickerActivity::class)
     fun bindRunningModePickerActivity(injector: MembersInjector<RunningModePickerActivity>): MembersInjector<*> = injector
+
+    @Provides
+    @FeatureMemberInjectors
+    @IntoMap
+    @ClassKey(TempTargetPickerActivity::class)
+    fun bindTempTargetPickerActivity(injector: MembersInjector<TempTargetPickerActivity>): MembersInjector<*> = injector
+
+    @Provides
+    @FeatureMemberInjectors
+    @IntoMap
+    @ClassKey(ScenePickerActivity::class)
+    fun bindScenePickerActivity(injector: MembersInjector<ScenePickerActivity>): MembersInjector<*> = injector
+
+    @Provides
+    @FeatureMemberInjectors
+    @IntoMap
+    @ClassKey(SceneChangeActivity::class)
+    fun bindSceneChangeActivity(injector: MembersInjector<SceneChangeActivity>): MembersInjector<*> = injector
+
+    @Provides
+    @FeatureMemberInjectors
+    @IntoMap
+    @ClassKey(TreatmentMenuActivity::class)
+    fun bindTreatmentMenuActivity(injector: MembersInjector<TreatmentMenuActivity>): MembersInjector<*> = injector
+
+    @Provides
+    @FeatureMemberInjectors
+    @IntoMap
+    @ClassKey(ManageMenuActivity::class)
+    fun bindManageMenuActivity(injector: MembersInjector<ManageMenuActivity>): MembersInjector<*> = injector
 
     @Provides
     @FeatureMemberInjectors
@@ -481,6 +546,18 @@ object WearMemberInjectors {
     @IntoMap
     @ClassKey(UploaderBatteryComplication::class)
     fun bindUploaderBatteryComplication(injector: MembersInjector<UploaderBatteryComplication>): MembersInjector<*> = injector
+
+    @Provides
+    @FeatureMemberInjectors
+    @IntoMap
+    @ClassKey(ReservoirComplication::class)
+    fun bindReservoirComplication(injector: MembersInjector<ReservoirComplication>): MembersInjector<*> = injector
+
+    @Provides
+    @FeatureMemberInjectors
+    @IntoMap
+    @ClassKey(InsulinNowComplication::class)
+    fun bindInsulinNowComplication(injector: MembersInjector<InsulinNowComplication>): MembersInjector<*> = injector
 
     @Provides
     @FeatureMemberInjectors

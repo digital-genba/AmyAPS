@@ -12,10 +12,10 @@ import app.aaps.core.keys.DoubleKey
 import app.aaps.core.objects.profile.ProfileSealed
 import app.aaps.core.utils.JsonHelper
 import app.aaps.plugins.aps.autotune.data.ATProfile
+import app.aaps.plugins.aps.autotune.data.BGDatum
 import app.aaps.plugins.aps.autotune.data.PreppedGlucose
 import app.aaps.shared.tests.TestBaseWithProfile
 import com.google.common.truth.Truth.assertThat
-import kotlinx.datetime.offsetAt
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.jupiter.api.BeforeEach
@@ -25,6 +25,7 @@ import org.mockito.kotlin.whenever
 import java.io.File
 import java.util.TimeZone
 import kotlin.time.Instant
+import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.TimeZone as KtTimeZone
 
 class AutotuneCoreTest : TestBaseWithProfile() {
@@ -87,6 +88,37 @@ class AutotuneCoreTest : TestBaseWithProfile() {
     }
 
     /**
+     * ISF points with no insulin acting (BGI 0) come from an hour with a basal of 0 and from the UAM and CSF data. Their
+     * ratio deviation / BGI is NaN or infinite, and the NaN crashed the app in Round.roundTo (Crashlytics, 2026-11).
+     * They say nothing about ISF, so the result is the same as without them.
+     */
+    @Suppress("SpellCheckingInspection")
+    @Test
+    fun `isf points with no insulin acting do not change the isf`() {
+        val prepJson = File("src/androidHostTest/res/autotune/test1/autotune.2022-05-21.json").readText()
+        val inputProfileJson = File("src/androidHostTest/res/autotune/test1/profile.pump.json").readText()
+        val inputProfile = atProfileFromOapsJson(JSONObject(inputProfileJson), dateUtil)!!
+        val prep = PreppedGlucose(parseJsonObject(prepJson), dateUtil)
+        val noInsulinActing = listOf(0.0, 0.0, 4.0, -3.0).mapIndexed { i, deviation ->
+            BGDatum(dateUtil).also {
+                it.date = prep.from + i * T.mins(5).msecs()
+                it.deviation = deviation
+                it.bgi = 0.0
+            }
+        }
+        prep.isfGlucoseData = prep.isfGlucoseData + noInsulinActing
+
+        whenever(preferences.get(DoubleKey.AutosensMax)).thenReturn(autotuneMax)
+        whenever(preferences.get(DoubleKey.AutosensMin)).thenReturn(autotuneMin)
+        whenever(preferences.get(DoubleKey.ApsSmbMin5MinCarbsImpact)).thenReturn(min5mCarbImpact)
+        val oapsOutputProfileJson = File("src/androidHostTest/res/autotune/test1/aapsorefprofile.json").readText()
+        val oapsOutputProfile = atProfileFromOapsJson(JSONObject(oapsOutputProfileJson), dateUtil)!!
+        val outProfile = autotuneCore.tuneAllTheThings(prep, inputProfile, inputProfile)
+        assertThat(outProfile.isf).isEqualTo(oapsOutputProfile.isf)
+        assertThat(outProfile.ic).isEqualTo(oapsOutputProfile.ic)
+    }
+
+    /**
      * OpenAPS profile for Autotune only have one ISF value and one IC value
      */
     @Suppress("SpellCheckingInspection")
@@ -100,7 +132,7 @@ class AutotuneCoreTest : TestBaseWithProfile() {
             val dia = JsonHelper.safeGetDoubleAllowNull(jsonObject, "dia") ?: return null
             val peak = JsonHelper.safeGetIntAllowNull(jsonObject, "insulinPeakTime") ?: return null
             val iCfg = ICfg("insulin", peak, dia, 1.0)
-            val zone = runCatching { KtTimeZone.of(JsonHelper.safeGetString(jsonObject, "timezone", "UTC")) }.getOrDefault(KtTimeZone.UTC)
+            val zone = runCatching { TimeZoneContext.System.get(JsonHelper.safeGetString(jsonObject, "timezone", "UTC")) }.getOrDefault(KtTimeZone.UTC)
             val isfJson = jsonObject.getJSONObject("isfProfile")
             val isfBlocks = ArrayList<Block>(1).also {
                 val isfJsonArray = isfJson.getJSONArray("sensitivities")

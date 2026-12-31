@@ -193,13 +193,13 @@ class PumpScenario(private val pump: PumpUnderTest) {
     fun tearDown() {
         if (killed) return
         scope.cancel()
-        runCatching { commandQueue.clear() }
+        val _ = runCatching { commandQueue.clear() }
         // The clear leaves a running command running. Stopped under it, the driver connects again for it and writes its
         // pump into the settings of the next test, which then starts as paired: its driver reads status in the middle of
         // the pairing, and the pairing hung (seen with Equil).
-        runCatching { awaitQueueIdle(QUEUE_END_TIMEOUT) }
-        runCatching { WorkManager.getInstance(instrumentation.targetContext).cancelAllWork() }
-        runCatching { testGraphs.activePlugin.activePump.disconnect("test end") }
+        val _ = runCatching { awaitQueueIdle(QUEUE_END_TIMEOUT) }
+        val _ = runCatching { WorkManager.getInstance(instrumentation.targetContext).cancelAllWork() }
+        val _ = runCatching { testGraphs.activePlugin.activePump.disconnect("test end") }
         if (appStarted) stopDriver()
         EmulatedOptions.enabled = emptySet()
         clearAppSettings(instrumentation.targetContext)
@@ -219,7 +219,7 @@ class PumpScenario(private val pump: PumpUnderTest) {
         // anything to do. That read is the "No pump selected" assertion, and the loop reported it to
         // Crashlytics from every test run. The app is never in that state; the test must not be either.
         val virtual = testGraphs.activePlugin.getSpecificPluginsListByInterface(VirtualPump::class).firstOrNull()
-        runCatching {
+        val _ = runCatching {
             runBlocking {
                 commandQueue.withHold("scenario: test end", RELOAD_HOLD) {
                     plugin.setPluginEnabledAwaiting(PluginType.PUMP, false)
@@ -285,6 +285,13 @@ class PumpScenario(private val pump: PumpUnderTest) {
      *
      * @return true when AAPS took the write as done and runs the switch, false when it reported a failed write. AAPS runs
      * the switch with the basal the pump reports, so after a write taken as done by mistake it runs the old basal.
+     * False means that the FAILED_UPDATE_PROFILE alarm was shown when the write ended: the wait ends only on the switch
+     * in force or on that alarm, and fails the test on a timeout. Check the alarm with this result, not later.
+     *
+     * AAPS may still write the switch a second time. A profile request from the pairing can wait in the queue until
+     * after the switch is stored, and the switch asks for its own write too (CircleCI 42983). The second write is a
+     * new try, the fault of the test is used up, so it goes through: AAPS then runs the switch, and PROFILE_SET_OK
+     * takes the place of the alarm.
      */
     fun profileWrittenOnce(percentage: Int): Boolean {
         storeProfileSwitch(percentage)
@@ -714,9 +721,9 @@ class PumpScenario(private val pump: PumpUnderTest) {
     private fun grantPermissions() {
         val automation = instrumentation.uiAutomation
         val pkg = instrumentation.targetContext.packageName
-        runCatching { automation.grantRuntimePermission(pkg, Manifest.permission.BLUETOOTH_CONNECT) }
-        runCatching { automation.grantRuntimePermission(pkg, Manifest.permission.BLUETOOTH_SCAN) }
-        runCatching { automation.grantRuntimePermission(pkg, Manifest.permission.POST_NOTIFICATIONS) }
+        val _ = runCatching { automation.grantRuntimePermission(pkg, Manifest.permission.BLUETOOTH_CONNECT) }
+        val _ = runCatching { automation.grantRuntimePermission(pkg, Manifest.permission.BLUETOOTH_SCAN) }
+        val _ = runCatching { automation.grantRuntimePermission(pkg, Manifest.permission.POST_NOTIFICATIONS) }
     }
 
     private fun seedConfiguredApp() {

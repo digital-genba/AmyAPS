@@ -58,9 +58,9 @@
     <string name="carelevo_insulin_refill_step1">1. Trek het papier van de blisterverpakking van de patch.</string>
     <string name="carelevo_insulin_refill_step2">2. Ontsmet de rubberen dop van het insulineflesje met een alcoholdoekje.</string>
     <string name="carelevo_insulin_refill_step3">3. Trek de beschermdop recht van de naald van de insulinespuit.</string>
-    <string name="carelevo_insulin_refill_step4">4. Trek de zuiger van de spuit terug om de spuit met ongeveer 2 ml lucht te vullen.</string>
+    <string name="carelevo_insulin_refill_step4">4. Trek de zuiger van de injectiespuit terug om deze te vullen met ongeveer 1 mL lucht.</string>
     <string name="carelevo_insulin_refill_step5">5. Steek de met lucht gevulde spuit in het insulineflesje en spuit de lucht in het flesje.</string>
-    <string name="carelevo_insulin_refill_step6">6. Laat de spuit in het flesje zitten, draai flesje en spuit samen ondersteboven, en vul de spuit door de druk met ongeveer 2 ml insuline.</string>
+    <string name="carelevo_insulin_refill_step6">6. Houd de injectiespuit in het flesje en draai het flesje en de spuit op zijn kop. Gebruik de luchtdruk om de injectiespuit te vullen met ongeveer 1 mL insuline.</string>
     <string name="carelevo_insulin_refill_step7">7. Steek de naald van de spuit recht in de insulinevulopening van de patch (①) tot op de bodem. Trek de zuiger helemaal omhoog en laat hem dan los. Haal de spuit uit de vulopening.</string>
     <string name="carelevo_insulin_refill_step8">8. Houd de spuit rechtop en tik zachtjes tegen de zijkant zodat alle luchtbellen bovenin komen.</string>
     <string name="carelevo_insulin_refill_step9">9. Steek de naald weer in het insulineflesje, duw alle lucht in het flesje en trek dan precies de hoeveelheid insuline op die tijdens de gebruiksduur van de patch nodig is.</string>
@@ -76,7 +76,7 @@
     <string name="carelevo_low_reservoir_reminders_title_value">Melding laag insulineniveau</string>
     <string name="carelevo_patch_expiration_reminders_title_value">Instelling melding gebruiksduur patch</string>
     <string name="carelevo_title_fill_insulin">Patch vullen met insuline</string>
-    <string name="carelevo_notice_fill_insulin_amount" comment="%1$d=minimum fill amount in units (e.g. 50), %2$d=maximum fill amount in units (e.g. 300)">Vul de patch met insuline (%1$d–%2$d E), passend bij de gebruiksduur (maximaal 168 uur). Tik op [Vulhoeveelheid] voor de gevulde insuline.</string>
+    <string name="carelevo_notice_fill_insulin_amount" comment="%1$d=minimum fill amount in units (e.g. 50), %2$d=maximum fill amount in units (e.g. 300)">Vul de patch met insuline (%1$d–%2$d E), passend bij de gebruiksduur (maximaal 168 uur). Tik daarna op [Volgende] en stel de gevulde hoeveelheid insuline in.</string>
     <string name="carelevo_patch_step_1">STAP 1.</string>
     <string name="carelevo_patch_step_2">STAP 2.</string>
     <string name="carelevo_patch_step_3">STAP 3.</string>
@@ -94,7 +94,7 @@
     <string name="carelevo_patch_attach_step1_title">Plaatsingslocatie van de patch ontsmetten</string>
     <string name="carelevo_patch_attach_step1_desc">Maak de plek goed schoon met een alcoholdoekje.</string>
     <string name="carelevo_patch_attach_step2_title">Beschermtape verwijderen</string>
-    <string name="carelevo_patch_attach_step2_desc">Haal de patch uit de blisterverpakking en verwijder de naalddop.</string>
+    <string name="carelevo_patch_attach_step2_desc">Trek de beschermtape van de plakkant van de patch.</string>
     <string name="carelevo_patch_attach_step3_title">Patch aanbrengen</string>
     <string name="carelevo_patch_attach_step3_desc">Plak de patch op de huid met de gemarkeerde stip naar boven.</string>
     <string name="carelevo_patch_attach_step4_desc">Druk na het bevestigen van de patch op Volgende.</string>
@@ -111,7 +111,7 @@
     <string name="carelevo_dialog_patch_activation_cancel_title">Activering van de patch annuleren?</string>
     <string name="carelevo_dialog_patch_activation_cancel_desc">Na het drukken op [OK] worden de ingevoerde gegevens niet bewaard.</string>
     <string name="carelevo_dialog_patch_connect_message_title">Als de hieronder gevonden patch de juiste is, tik dan op de knop Bevestigen.</string>
-    <string name="carelevo_dialog_patch_connect_needle_injected">Naaldinbrenging voltooid en applicator verwijderen</string>
+    <string name="carelevo_dialog_patch_connect_needle_injected">Naald ingebracht. Verwijder de applicator.</string>
     <string name="carelevo_dialog_connect_detached">Applicator verwijderd</string>
     <string name="carelevo_dialog_connect_detach_applicator_guide">Druk op de grepen aan beide kanten van de applicator om deze los te maken van de patch\nen druk daarna op de knop `Applicator verwijderd`. De insulinetoediening start dan.</string>
     <!-- Connection -->

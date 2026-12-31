@@ -6,21 +6,27 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.aaps.core.interfaces.InterfacesStrings
 import app.aaps.core.interfaces.aps.Loop
+import app.aaps.core.interfaces.aps.SmbSwitch
 import app.aaps.core.interfaces.automation.Automation
 import app.aaps.core.interfaces.automation.AutomationIconData
 import app.aaps.core.interfaces.configuration.Config
 import app.aaps.core.interfaces.configuration.ExternalOptions
 import app.aaps.core.interfaces.plugin.ActivePlugin
 import app.aaps.core.interfaces.profile.ProfileFunction
+import app.aaps.core.interfaces.profile.ProfileUtil
 import app.aaps.core.interfaces.resources.TextResolver
 import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.events.EventInitializationChanged
 import app.aaps.core.interfaces.rx.events.EventLoopUpdateGui
 import app.aaps.core.interfaces.rx.events.EventPumpStatusChanged
 import app.aaps.core.interfaces.rx.events.EventRefreshOverview
+import app.aaps.core.interfaces.scenes.ActiveSceneSync
 import app.aaps.core.interfaces.scenes.SceneActions
+import app.aaps.core.interfaces.scenes.SceneCardSource
+import app.aaps.core.interfaces.scenes.SceneCardState
 import app.aaps.core.interfaces.scenes.SceneStore
 import app.aaps.core.interfaces.sync.NsClient
+import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.ui.compose.scenes.sceneSummaryWithChain
 import dev.zacsweers.metro.AppScope
@@ -63,7 +69,8 @@ data class SceneSheetItem(
 @Immutable
 data class ScenesUiState(
     val items: List<AutomationActionItem> = emptyList(),
-    val sceneItems: List<SceneSheetItem> = emptyList()
+    val sceneItems: List<SceneSheetItem> = emptyList(),
+    val sceneCard: SceneCardState? = null
 )
 
 // Registers itself: @ViewModelKey infers the key from the class. No graph entry, and deliberately
@@ -82,7 +89,12 @@ class ScenesViewModel(
     private val sceneRepository: SceneStore,
     private val sceneActions: SceneActions,
     private val rh: TextResolver,
-    private val nsClient: NsClient
+    private val nsClient: NsClient,
+    private val activeSceneSync: ActiveSceneSync,
+    private val smbSwitch: SmbSwitch,
+    private val profileUtil: ProfileUtil,
+    private val sceneCardSource: SceneCardSource,
+    private val dateUtil: DateUtil
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ScenesUiState())
@@ -119,6 +131,11 @@ class ScenesViewModel(
             .drop(1).onEach { refreshState() }.launchIn(viewModelScope)
         // Reachability flips need to re-render — same path as a scene/automation refresh.
         masterReachable
+            .drop(1).onEach { refreshState() }.launchIn(viewModelScope)
+        // The card shows the running scene, and the SMB in force when it starts the Ongoing one
+        activeSceneSync.activeSceneState
+            .drop(1).onEach { refreshState() }.launchIn(viewModelScope)
+        smbSwitch.observe()
             .drop(1).onEach { refreshState() }.launchIn(viewModelScope)
     }
 
@@ -179,8 +196,24 @@ class ScenesViewModel(
                 )
             }
 
-            _uiState.update { it.copy(items = items, sceneItems = scenes) }
+            _uiState.update { it.copy(items = items, sceneItems = scenes, sceneCard = sceneCard(masterOfflineReason)) }
         }
     }
+
+    /**
+     * The card from [SceneCardSource], the same values the watch starts a change from. On a client the master must be
+     * reachable, and that reason comes first.
+     */
+    private suspend fun sceneCard(masterOfflineReason: String?): SceneCardState? =
+        sceneCardSource.card()?.let { card -> if (masterOfflineReason != null) card.copy(disabledReason = masterOfflineReason) else card }
+
+    /** Clock time of [mills], for the end of the scene */
+    fun formatTime(mills: Long): String = dateUtil.timeString(mills)
+
+    /** [mgdl] in the user's units, with the unit */
+    fun formatTarget(mgdl: Double): String = profileUtil.fromMgdlToStringWithUnits(mgdl)
+
+    /** Now, for the card's end time */
+    fun now(): Long = dateUtil.now()
 
 }

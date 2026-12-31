@@ -23,6 +23,7 @@ import app.aaps.core.interfaces.plugin.ActivePlugin
 import app.aaps.core.interfaces.profile.Profile.ProfileValue
 import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.core.interfaces.pump.BolusProgressData
+import app.aaps.core.interfaces.pump.BolusProgressState
 import app.aaps.core.interfaces.pump.DetailedBolusInfo
 import app.aaps.core.interfaces.pump.ECarbs
 import app.aaps.core.interfaces.pump.PumpEnactResult
@@ -34,11 +35,13 @@ import app.aaps.core.interfaces.queue.SmbPause
 import app.aaps.core.interfaces.resources.TextResolver
 import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.events.EventProfileChangeRequested
+import app.aaps.core.interfaces.rx.events.EventQueueChanged
 import app.aaps.core.interfaces.smsCommunicator.SmsCommunicator
 import app.aaps.core.interfaces.ui.UiInteraction
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.interfaces.utils.DecimalFormatter
 import app.aaps.core.interfaces.utils.fabric.FabricPrivacy
+import app.aaps.core.keys.BooleanKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.keys.interfaces.TextRef
 import app.aaps.core.objects.constraints.ConstraintObject
@@ -50,10 +53,12 @@ import app.aaps.shared.tests.generatedTextResolver
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -81,6 +86,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class CommandQueueImplementationTest : TestBaseWithProfile() {
 
     @Mock lateinit var constraintChecker: ConstraintsChecker
@@ -250,6 +256,36 @@ class CommandQueueImplementationTest : TestBaseWithProfile() {
     }
 
     /**
+     * A driver that throws an Error, not an Exception (Combo does when it has no pump). The command was never completed,
+     * so its caller waited for ever: the loop with its lock held, until the app restarted (#5724).
+     */
+    @Test
+    fun `a command whose driver throws an Error fails instead of waiting for ever`() = runTest {
+        testPumpPlugin.duringBolus = { throw Error("There is no currently acquired pump") }
+        lateinit var executor: CommandExecutor
+        commandQueue = CommandQueueImplementation(
+            aapsLogger, rxBus, text, constraintChecker, profileFunction, activePlugin, config, dateUtil,
+            fabricPrivacy, notificationManager, persistenceLayer, decimalFormatter, { pumpEnactResultProvider() },
+            pumpSync, preferences, profileSwitchSilentGate, localAlertUtilsProvider, smsCommunicatorProvider,
+            { executor }, testScope, bolusProgressData, smbPause, { uiInteraction }
+        )
+        executor = CommandExecutor(
+            aapsLogger, fabricPrivacy, commandQueue, rxBus, activePlugin, text, preferences, config, bolusProgressData, TestCommandExecutionPlatform(), notificationManager
+        )
+
+        var result: PumpEnactResult? = null
+        CoroutineScope(Dispatchers.IO).launch { result = commandQueue.bolus(DetailedBolusInfo()) }
+        var waitedMs = 0
+        while (result == null && waitedMs < 8000) {
+            Thread.sleep(100); waitedMs += 100
+        }
+
+        assertThat(result).isNotNull()
+        assertThat(result!!.success).isFalse()
+        assertThat(commandQueue.performing()).isNull()
+    }
+
+    /**
      * A pump that is neither connected nor connecting is asked to connect, and then the command runs. A Medtronic
      * after a failed tune-up reports this now: it reported connecting, so the queue only waited until it timed out
      * and never asked it to connect, and nothing tuned again (#3253).
@@ -362,6 +398,84 @@ class CommandQueueImplementationTest : TestBaseWithProfile() {
         assertThat(bolusResult?.success).isTrue()
         assertThat(testPumpPlugin.connectCalls).isAtLeast(1)
         assertThat(readStatusResult?.success).isTrue()
+    }
+
+    /**
+     * The pump could not be reached until the Bluetooth watchdog switched the phone's Bluetooth off and on, and then the
+     * bolus ran. It keeps its progress: the drivers count the insulin given from it. The connection timeout cleared it,
+     * so a Dana-i bolus the pump gave in full read as 0 U and raised the delivery error alarm (2026-12-10), and the
+     * bolus ran with no dialog and no Stop button.
+     */
+    @Test
+    fun `a bolus that waits for the Bluetooth watchdog keeps its progress`() = runTest {
+        whenever(preferences.get(BooleanKey.PumpBtWatchdog)).thenReturn(true)
+        testPumpPlugin.connected = false
+        testPumpPlugin.refusesConnect = true
+        // Switching the radio off and on brings the pump back
+        val platform = TestCommandExecutionPlatform().apply { onRestartBluetooth = { testPumpPlugin.refusesConnect = false } }
+        lateinit var executor: CommandExecutor
+        commandQueue = CommandQueueImplementation(
+            aapsLogger, rxBus, text, constraintChecker, profileFunction, activePlugin, config, dateUtil,
+            fabricPrivacy, notificationManager, persistenceLayer, decimalFormatter, { pumpEnactResultProvider() },
+            pumpSync, preferences, profileSwitchSilentGate, localAlertUtilsProvider, smsCommunicatorProvider,
+            { executor }, testScope, bolusProgressData, smbPause, { uiInteraction }
+        )
+        executor = CommandExecutor(
+            aapsLogger, fabricPrivacy, commandQueue, rxBus, activePlugin, text, preferences, config, bolusProgressData, platform, notificationManager
+        )
+        // 1 s instead of the real 2 minutes
+        executor.maxConnectionSeconds = 1
+        var progressAtDelivery: BolusProgressState? = null
+        testPumpPlugin.duringBolus = {
+            // As a driver does: it reports what the pump gave, and reads it back for the result
+            bolusProgressData.updateProgress(PumpInsulin(0.35))
+            progressAtDelivery = bolusProgressData.state.value
+        }
+
+        var result: PumpEnactResult? = null
+        CoroutineScope(Dispatchers.IO).launch { result = commandQueue.bolus(DetailedBolusInfo()) }
+        var waitedMs = 0
+        while (result == null && waitedMs < 10_000) {
+            Thread.sleep(100); waitedMs += 100
+        }
+
+        assertThat(platform.bluetoothRestarts).isEqualTo(1)
+        assertThat(result?.success).isTrue()
+        assertThat(progressAtDelivery?.delivered).isEqualTo(PumpInsulin(0.35))
+    }
+
+    /** Without the Bluetooth watchdog the queue is dropped when the pump cannot be reached, and the bolus progress with it. */
+    @Test
+    fun `without the Bluetooth watchdog a bolus the pump cannot get is dropped with its progress`() = runTest {
+        whenever(preferences.get(BooleanKey.PumpBtWatchdog)).thenReturn(false)
+        testPumpPlugin.connected = false
+        testPumpPlugin.refusesConnect = true
+        val platform = TestCommandExecutionPlatform()
+        lateinit var executor: CommandExecutor
+        commandQueue = CommandQueueImplementation(
+            aapsLogger, rxBus, text, constraintChecker, profileFunction, activePlugin, config, dateUtil,
+            fabricPrivacy, notificationManager, persistenceLayer, decimalFormatter, { pumpEnactResultProvider() },
+            pumpSync, preferences, profileSwitchSilentGate, localAlertUtilsProvider, smsCommunicatorProvider,
+            { executor }, testScope, bolusProgressData, smbPause, { uiInteraction }
+        )
+        executor = CommandExecutor(
+            aapsLogger, fabricPrivacy, commandQueue, rxBus, activePlugin, text, preferences, config, bolusProgressData, platform, notificationManager
+        )
+        executor.maxConnectionSeconds = 1
+        var delivered = false
+        testPumpPlugin.duringBolus = { delivered = true }
+
+        var result: PumpEnactResult? = null
+        CoroutineScope(Dispatchers.IO).launch { result = commandQueue.bolus(DetailedBolusInfo()) }
+        var waitedMs = 0
+        while (result == null && waitedMs < 10_000) {
+            Thread.sleep(100); waitedMs += 100
+        }
+
+        assertThat(platform.bluetoothRestarts).isEqualTo(0)
+        assertThat(delivered).isFalse()
+        assertThat(result?.success).isFalse()
+        assertThat(bolusProgressData.state.value).isNull()
     }
 
     /**
@@ -668,6 +782,37 @@ class CommandQueueImplementationTest : TestBaseWithProfile() {
 
     // endregion
 
+    // region #5487 - a write that did not happen is not reported as done
+
+    /**
+     * A Dana or Diaconn that is not initialized yet writes nothing and says so (success=false, cancelled=true). With
+     * success=true an EPS was saved for a program the pump does not run, and with a new insulin it also ended the dose
+     * block of #5486 while the pump kept the old program.
+     */
+    @Test
+    fun `a write the pump could not do yet gets no EPS`() = runTest {
+        writeEndsWith(enactResult(isSuccess = false, isEnacted = false, isCancelled = true), pending = true)
+
+        verify(persistenceLayer, never()).insertOrUpdateEffectiveProfileSwitch(any())
+    }
+
+    /** The write before took longer than the timeout and still runs. This profile is not written, so it is not done. */
+    @Test
+    fun `a profile set while another profile write runs is not reported as done`() = runTest {
+        val running = mock<Command>()
+        whenever(running.commandType).thenReturn(Command.CommandType.BASAL_PROFILE)
+        commandQueue.performing = running
+
+        val result = commandQueue.setProfile(effectiveProfile, false)
+
+        assertThat(result.success).isFalse()
+        assertThat(result.cancelled).isFalse()
+        assertThat(commandQueue.size()).isEqualTo(0)
+        commandQueue.performing = null
+    }
+
+    // endregion
+
     // region #2454 - the EPS holds the basal the pump really gives
 
     private val hour = 1.hours.inWholeMilliseconds
@@ -897,11 +1042,12 @@ class CommandQueueImplementationTest : TestBaseWithProfile() {
     // region postProfileWriteResult — the central, driver-agnostic profile-set notification contract.
     // Drivers now only return (success, enacted, comment); every notification decision lives here.
 
-    private fun enactResult(isSuccess: Boolean, isEnacted: Boolean, commentText: String = ""): PumpEnactResult {
+    private fun enactResult(isSuccess: Boolean, isEnacted: Boolean, commentText: String = "", isCancelled: Boolean = false): PumpEnactResult {
         val result = mock<PumpEnactResult>()
         whenever(result.success).thenReturn(isSuccess)
         whenever(result.enacted).thenReturn(isEnacted)
         whenever(result.comment).thenReturn(commentText)
+        whenever(result.cancelled).thenReturn(isCancelled)
         return result
     }
 
@@ -954,13 +1100,14 @@ class CommandQueueImplementationTest : TestBaseWithProfile() {
     }
 
     @Test
-    fun postProfileWriteResult_notInitialized_isSilentButPersists() {
-        // not initialized maps to success=true, enacted=false at the driver — same handling as already-set:
-        // no alarm, no confirmation, but the EPS is created so the loop has a profile.
-        val persisted = commandQueue.postProfileWriteResult(enactResult(isSuccess = true, isEnacted = false))
+    fun postProfileWriteResult_notInitialized_isSilentAndDoesNotPersist() {
+        // not initialized: nothing was written, so the driver answers success=false, cancelled=true (#5487).
+        // No alarm and no confirmation, and no EPS for a profile the pump does not run. KeepAlive sends it again.
+        val persisted = commandQueue.postProfileWriteResult(enactResult(isSuccess = false, isEnacted = false, isCancelled = true))
 
-        assertThat(persisted).isTrue()
+        assertThat(persisted).isFalse()
         verifyNothingPosted()
+        verify(notificationManager, never()).dismiss(any<NotificationId>())
     }
 
     @Test
@@ -1133,7 +1280,7 @@ class CommandQueueImplementationTest : TestBaseWithProfile() {
         assertThat(smbResult).isNotNull()
         assertThat(smbResult!!.success).isFalse()
         // Not a delivery failure: the loop runs again, and no bolus error alarm
-        assertThat(smbResult!!.cancelled).isTrue()
+        assertThat(smbResult.cancelled).isTrue()
         // The progress belongs to the manual bolus now
         assertThat(bolusProgressData.state.value?.isSMB).isFalse()
     }
@@ -1222,7 +1369,7 @@ class CommandQueueImplementationTest : TestBaseWithProfile() {
         assertThat(commandQueue.size()).isEqualTo(0)
         assertThat(smbResult!!.success).isFalse()
         // Not a delivery failure: the loop runs again with a temp basal, and no alarm rings
-        assertThat(smbResult!!.cancelled).isTrue()
+        assertThat(smbResult.cancelled).isTrue()
     }
 
     @Test
@@ -1535,6 +1682,35 @@ class CommandQueueImplementationTest : TestBaseWithProfile() {
         assertThat(commandQueue.statusInQueue()).isTrue()
     }
 
+    @Test
+    fun aReadStatusThatWaitsMoreThan15Minutes_isReportedOnce() = runTest {
+        // The queue does not move, and KeepAlive asks for the status every 5 minutes (#5801).
+        backgroundScope.launch { commandQueue.readStatus("waiting") }
+        yield()
+
+        for (minute in 0L..30L step 5) {
+            whenever(dateUtil.now()).thenReturn(now + minute * 60_000L)
+            assertThat(commandQueue.isReadStatusScheduled()).isTrue()
+        }
+
+        verify(fabricPrivacy, times(1)).logCustom("CommandExecutorStuck")
+    }
+
+    @Test
+    fun aReadStatusThatRan_isNotReportedAfterALongGap() = runTest {
+        backgroundScope.launch { commandQueue.readStatus("runs") }
+        yield()
+        assertThat(commandQueue.isReadStatusScheduled()).isTrue()
+        // The executor takes it: it is no longer waiting in the queue.
+        commandQueue.pickup()
+
+        // The next question comes after a long gap, as in Doze (#5801).
+        whenever(dateUtil.now()).thenReturn(now + 20 * 60_000L)
+
+        assertThat(commandQueue.isReadStatusScheduled()).isFalse()
+        verify(fabricPrivacy, never()).logCustom("CommandExecutorStuck")
+    }
+
     private class CustomCommand1 : CustomCommand {
 
         override val statusDescription: String
@@ -1829,7 +2005,7 @@ class CommandQueueImplementationTest : TestBaseWithProfile() {
         assertThat(commandQueue.size()).isEqualTo(0)
         assertThat(result).isNotNull()
         assertThat(result!!.success).isFalse()
-        assertThat(result!!.enacted).isFalse()
+        assertThat(result.enacted).isFalse()
     }
 
     /**
@@ -1922,7 +2098,7 @@ class CommandQueueImplementationTest : TestBaseWithProfile() {
 
         assertThat(failed!!.cancelled).isTrue()
         assertThat(noOp!!.cancelled).isTrue()
-        assertThat(noOp!!.success).isTrue()
+        assertThat(noOp.success).isTrue()
     }
 
     /**
@@ -1940,7 +2116,7 @@ class CommandQueueImplementationTest : TestBaseWithProfile() {
         yield()
 
         assertThat(result!!.success).isFalse()
-        assertThat(result!!.cancelled).isFalse()
+        assertThat(result.cancelled).isFalse()
     }
 
     // region stuck command alarm (#5209)
@@ -2025,7 +2201,7 @@ class CommandQueueImplementationTest : TestBaseWithProfile() {
         assertThat(result).isNotNull()
         assertThat(result!!.success).isFalse()
         // A stop by the user is not a delivery failure, so it must not ring the bolus error alarm.
-        assertThat(result!!.cancelled).isTrue()
+        assertThat(result.cancelled).isTrue()
         verify(persistenceLayer, never()).insertOrUpdateCarbs(anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull())
     }
 
@@ -2044,7 +2220,7 @@ class CommandQueueImplementationTest : TestBaseWithProfile() {
         assertThat(commandQueue.size()).isEqualTo(1)
         assertThat(replaced).isNotNull()
         assertThat(replaced!!.success).isFalse()
-        assertThat(replaced!!.cancelled).isTrue()
+        assertThat(replaced.cancelled).isTrue()
         verify(persistenceLayer, never()).insertOrUpdateCarbs(anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull())
     }
 
@@ -2062,5 +2238,24 @@ class CommandQueueImplementationTest : TestBaseWithProfile() {
         yield()
 
         assertThat(bolusProgressData.state.value).isNull()
+    }
+
+    /**
+     * The pump screens update the queue text only on [EventQueueChanged]. A queue dropped because no connection was
+     * possible sent none, so the Pod screen kept showing "DEACTIVATE POD" after the pod was discarded.
+     */
+    @Test
+    fun `a dropped queue tells the screens`() = runTest {
+        backgroundScope.launch { commandQueue.readStatus("test") }
+        runCurrent()
+        assertThat(commandQueue.size()).isEqualTo(1)
+        var changes = 0
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { rxBus.toFlow(EventQueueChanged::class).collect { changes++ } }
+
+        commandQueue.clear()
+        runCurrent()
+
+        assertThat(commandQueue.size()).isEqualTo(0)
+        assertThat(changes).isEqualTo(1)
     }
 }

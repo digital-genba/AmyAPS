@@ -1,12 +1,18 @@
 package app.aaps.ui.search
 
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Stable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.aaps.core.interfaces.configuration.Config
 import app.aaps.core.interfaces.configuration.ConfigBuilder
+import app.aaps.core.interfaces.navigation.ElementType
 import app.aaps.core.interfaces.plugin.ActivePlugin
 import app.aaps.core.interfaces.plugin.PluginBase
+import app.aaps.core.interfaces.protection.ProtectionCheck
+import app.aaps.core.interfaces.protection.ProtectionResult
 import app.aaps.core.interfaces.sync.NsClient
 import app.aaps.core.keys.StringNonKey
 import app.aaps.core.keys.interfaces.ClientRole
@@ -55,11 +61,15 @@ class SearchViewModel(
     private val activePlugin: ActivePlugin,
     private val configBuilder: ConfigBuilder,
     private val config: Config,
-    private val preferences: Preferences
+    private val preferences: Preferences,
+    private val protectionCheck: ProtectionCheck
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SearchUiState(history = loadHistory()))
     val uiState: StateFlow<SearchUiState> = _uiState
+
+    /** The text of the search field. The screen writes what the user types into it and reports it to [onQueryChanged]. */
+    val queryField = TextFieldState()
 
     private val _searchQuery = MutableStateFlow("")
 
@@ -87,13 +97,27 @@ class SearchViewModel(
             .launchIn(viewModelScope)
     }
 
-    /** Toggle a plugin found in the search results. Single-select enabling raises the swap confirmation. */
+    /**
+     * Toggle a plugin found in the search results, both from its switch and from a tap on the row of a
+     * disabled plugin. Single-select enabling raises the swap confirmation.
+     *
+     * Switching a plugin is a settings change, so it asks for the settings password first, the same as
+     * the category screen in Configuration does before anything can be switched there.
+     */
     fun togglePlugin(plugin: PluginBase) {
         // Defense-in-depth for the SearchResults UI gate: a client must not change a synced single-select
         // selection (APS/Sensitivity/Smoothing/Calibration) while the master is offline, or below the admin role.
         if (config.AAPSCLIENT && plugin.getType().selectionSyncs && (!nsClient.masterReachable.value || !nsClient.clientRole.value.allows(ClientRole.Admin))) return
-        switchHandler.toggle(plugin, plugin.getType(), !plugin.isEnabled())
-        syncSwitchDialogs(switchHandler.dialogs.value)
+        // What the tap asked for, read now. The password prompt can stay open while the selection changes
+        // somewhere else, and the state read after it could then mean the opposite of the tap.
+        val enable = !plugin.isEnabled()
+        protectionCheck.requestProtection(ElementType.SETTINGS.protection) { result ->
+            if (result != ProtectionResult.GRANTED) return@requestProtection
+            // Already as the tap wanted, changed elsewhere during the prompt: nothing to switch.
+            if (plugin.isEnabled() == enable) return@requestProtection
+            switchHandler.toggle(plugin, plugin.getType(), enable)
+            syncSwitchDialogs(switchHandler.dialogs.value)
+        }
     }
 
     fun confirmPluginSwitch() {
@@ -177,6 +201,7 @@ class SearchViewModel(
         // Rebuild on open so element visibility (pairing, pump type, advanced filtering …) is fresh for
         // this search session — cheap (lazy rebuild on the next query) and closes the prior never-invalidated gap.
         searchIndexBuilder.invalidateIndex()
+        queryField.clearText()
         _uiState.update { it.copy(isSearchActive = true, query = "", results = emptyList(), wikiResults = emptyList()) }
         _searchQuery.value = ""
     }
@@ -185,12 +210,19 @@ class SearchViewModel(
      * Called when search mode is deactivated (back pressed or close tapped).
      */
     fun onSearchModeDeactivated() {
+        queryField.clearText()
         _uiState.update { it.copy(isSearchActive = false, query = "", results = emptyList(), wikiResults = emptyList()) }
         _searchQuery.value = ""
     }
 
+    /** Called when a recent search is tapped: shows its text in the field and searches for it. */
+    fun onHistorySelected(query: String) {
+        queryField.setTextAndPlaceCursorAtEnd(query)
+        onQueryChanged(query)
+    }
+
     /**
-     * Called when user types in the search field.
+     * Called when the text of the search field has changed. It never writes into the field: the user may be typing on.
      */
     fun onQueryChanged(query: String) {
         _uiState.update { it.copy(query = query) }
@@ -201,6 +233,7 @@ class SearchViewModel(
      * Clears the current search query but keeps search mode active.
      */
     fun clearQuery() {
+        queryField.clearText()
         _uiState.update { it.copy(query = "", results = emptyList(), wikiResults = emptyList()) }
         _searchQuery.value = ""
     }

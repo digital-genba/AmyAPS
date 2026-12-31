@@ -17,24 +17,26 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.aaps.core.interfaces.navigation.ElementType
+import app.aaps.core.interfaces.scenes.SceneCardState
+import app.aaps.core.interfaces.scenes.SceneChange
 import app.aaps.core.ui.CoreUiStrings
+import app.aaps.core.ui.compose.AapsListItem
 import app.aaps.core.ui.compose.TonalIcon
 import app.aaps.core.ui.compose.consumeOverscroll
 import app.aaps.core.ui.compose.icons.IcAutomation
 import app.aaps.core.ui.compose.masterEditingEnabled
 import app.aaps.core.ui.compose.navigation.color
 import app.aaps.core.ui.compose.navigation.label
+import app.aaps.core.ui.compose.rememberFullSheetState
 import app.aaps.core.ui.compose.stringResource
 import app.aaps.core.ui.compose.stringResourceOrNull
 import app.aaps.ui.compose.scenes.SceneIcons
@@ -47,9 +49,16 @@ fun ScenesBottomSheet(
     onItemClick: (AutomationActionItem) -> Unit,
     sceneItems: List<SceneSheetItem> = emptyList(),
     onSceneClick: (String) -> Unit = {},
-    onEditScenesClick: () -> Unit = {}
+    onEditScenesClick: () -> Unit = {},
+    /** The running scene, or the Ongoing one to start; null: no card (no profile yet) */
+    sceneCard: SceneCardState? = null,
+    formatTarget: (Double) -> String = { it.toString() },
+    formatTime: (Long) -> String = { it.toString() },
+    now: () -> Long = { 0L },
+    onApplySceneChange: (SceneChange) -> Unit = {},
+    onEndScene: () -> Unit = {}
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberFullSheetState()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -91,11 +100,29 @@ fun ScenesBottomSheet(
                 }
             }
 
+            sceneCard?.let { card ->
+                SceneCard(
+                    card = card,
+                    formatTarget = formatTarget,
+                    formatTime = formatTime,
+                    now = now,
+                    onApply = { change ->
+                        onDismiss()
+                        onApplySceneChange(change)
+                    },
+                    onEnd = {
+                        onDismiss()
+                        onEndScene()
+                    }
+                )
+                if (automationItems.isNotEmpty()) HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            }
+
             val automationColor = ElementType.AUTOMATION.color()
             automationItems.forEach { item ->
                 val disabled = item.activationReason != null
                 val itemAlpha = if (disabled) 0.5f else 1f
-                ListItem(
+                AapsListItem(
                     headlineContent = {
                         Text(
                             text = item.title,
@@ -180,7 +207,7 @@ fun ScenesBottomSheet(
                 sceneItems.forEach { item ->
                     val disabled = item.activationReason != null
                     val itemAlpha = if (disabled) 0.5f else 1f
-                    ListItem(
+                    AapsListItem(
                         headlineContent = {
                             Text(
                                 text = item.name,
