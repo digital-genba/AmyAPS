@@ -3,14 +3,15 @@ package app.aaps.pump.medtrum
 import app.aaps.core.data.model.TE
 import app.aaps.core.data.pump.defs.PumpType
 import app.aaps.core.data.time.T
-import app.aaps.core.interfaces.pump.BolusProgressData
+import app.aaps.core.interfaces.pump.PumpRate
 import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.core.objects.extensions.pureProfileFromJson
 import app.aaps.core.objects.profile.ProfileSealed
+import app.aaps.pump.medtrum.code.ConnectionState
 import app.aaps.pump.medtrum.comm.enums.BasalType
 import app.aaps.pump.medtrum.comm.enums.ModelType
 import com.google.common.truth.Truth.assertThat
-import org.json.JSONObject
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.mock
@@ -39,7 +40,7 @@ class MedtrumPumpTest : MedtrumTestBase() {
             "\"basal\":[{\"time\":\"00:00\",\"value\":\"2.1\"},{\"time\":\"04:00\",\"value\":\"1.9\"},{\"time\":\"06:00\",\"value\":\"1.7\"}," +
             "{\"time\":\"08:00\",\"value\":\"1.5\"},{\"time\":\"16:00\",\"value\":\"1.6\"},{\"time\":\"21:00\",\"value\":\"1.7\"},{\"time\":\"23:00\",\"value\":\"2\"}]," +
             "\"target_low\":[{\"time\":\"00:00\",\"value\":\"4.5\"}],\"target_high\":[{\"time\":\"00:00\",\"value\":\"7\"}],\"startDate\":\"1970-01-01T00:00:00.000Z\",\"units\":\"mmol\"}"
-        val profile = ProfileSealed.Pure(pureProfileFromJson(JSONObject(profileJSON), dateUtil)!!, activePlugin)
+        val profile = ProfileSealed.Pure(pureProfileFromJson(profileJSON, dateUtil)!!, activePlugin)
 
         // Call
         val result = medtrumPump.buildMedtrumProfileArray(profile)
@@ -57,7 +58,7 @@ class MedtrumPumpTest : MedtrumTestBase() {
             "\"sens\":[{\"time\":\"00:00\",\"value\":\"3\"},{\"time\":\"02:00\",\"value\":\"3.4\"}],\"timezone\":\"UTC\"," +
             "\"basal\":[{\"time\":\"00:00\",\"value\":\"600\"}]," +
             "\"target_low\":[{\"time\":\"00:00\",\"value\":\"4.5\"}],\"target_high\":[{\"time\":\"00:00\",\"value\":\"7\"}],\"startDate\":\"1970-01-01T00:00:00.000Z\",\"units\":\"mmol\"}"
-        val profile = ProfileSealed.Pure(pureProfileFromJson(JSONObject(profileJSON), dateUtil)!!, activePlugin)
+        val profile = ProfileSealed.Pure(pureProfileFromJson(profileJSON, dateUtil)!!, activePlugin)
 
         // Call
         val result = medtrumPump.buildMedtrumProfileArray(profile)
@@ -81,7 +82,7 @@ class MedtrumPumpTest : MedtrumTestBase() {
             "\"basal\":[{\"time\":\"00:00\",\"value\":\"2.1\"},{\"time\":\"04:00\",\"value\":\"1.9\"},{\"time\":\"06:00\",\"value\":\"1.7\"}," +
             "{\"time\":\"08:00\",\"value\":\"1.5\"},{\"time\":\"16:00\",\"value\":\"1.6\"},{\"time\":\"21:00\",\"value\":\"1.7\"},{\"time\":\"23:00\",\"value\":\"2\"}]," +
             "\"target_low\":[{\"time\":\"00:00\",\"value\":\"4.5\"}],\"target_high\":[{\"time\":\"00:00\",\"value\":\"7\"}],\"startDate\":\"1970-01-01T00:00:00.000Z\",\"units\":\"mmol\"}"
-        val profile = ProfileSealed.Pure(pureProfileFromJson(JSONObject(profileJSON), dateUtil)!!, activePlugin)
+        val profile = ProfileSealed.Pure(pureProfileFromJson(profileJSON, dateUtil)!!, activePlugin)
         val profileArray = medtrumPump.buildMedtrumProfileArray(profile)
 
         val localDate = LocalDate.of(2023, 1, 1)
@@ -120,6 +121,8 @@ class MedtrumPumpTest : MedtrumTestBase() {
         val bolusType = 0
         val bolusCompleted = false
         val amount = 1.4
+        bolusProgressData.start(insulin = 2.0, isSMB = false)
+        medtrumPump.bolusDone = false // set by setBolus when the bolus is sent
 
         // Call
         medtrumPump.handleBolusStatusUpdate(bolusType, bolusCompleted, amount)
@@ -127,10 +130,24 @@ class MedtrumPumpTest : MedtrumTestBase() {
         // Expected values
         assertThat(medtrumPump.bolusDone).isEqualTo(bolusCompleted)
         assertThat(medtrumPump.bolusAmountDeliveredFlow.value).isWithin(0.01).of(amount)
-        assertThat(BolusProgressData.delivered).isWithin(0.01).of(amount)
+        assertThat(bolusProgressData.state.value?.delivered?.cU ?: 0.0).isWithin(0.01).of(amount)
     }
 
-    @Test fun handleBasalStatusUpdateWhenBasalTypeIsAbsoluteTempAndTemporaryBasalInfoThenExpectNewData() {
+    @Test fun handleBolusStatusUpdateOfAnOldBolusDoesNotChangeTheProgressOfANewBolus() {
+        // A new bolus is queued; the pump is not yet told about it, so the last bolus is still done
+        bolusProgressData.start(insulin = 2.0, isSMB = false)
+        medtrumPump.bolusDone = true
+
+        // On connection the pump reports its last bolus: 1.4 U, completed
+        medtrumPump.handleBolusStatusUpdate(0, true, 1.4)
+
+        // The new bolus still shows nothing delivered
+        assertThat(bolusProgressData.state.value?.percent).isEqualTo(0)
+        assertThat(bolusProgressData.state.value?.delivered?.cU ?: -1.0).isWithin(0.01).of(0.0)
+        assertThat(medtrumPump.bolusDone).isTrue()
+    }
+
+    @Test fun handleBasalStatusUpdateWhenBasalTypeIsAbsoluteTempAndTemporaryBasalInfoThenExpectNewData() = runTest {
         // Inputs
         val basalType = BasalType.ABSOLUTE_TEMP
         val basalRate = 0.5
@@ -166,7 +183,7 @@ class MedtrumPumpTest : MedtrumTestBase() {
         // Expected values
         verify(pumpSync).syncTemporaryBasalWithPumpId(
             timestamp = basalStartTime,
-            rate = basalRate,
+            rate = PumpRate(basalRate),
             duration = duration,
             isAbsolute = true,
             type = temporaryBasalInfo.type,
@@ -183,7 +200,7 @@ class MedtrumPumpTest : MedtrumTestBase() {
         assertThat(medtrumPump.lastBasalStartTime).isEqualTo(basalStartTime)
     }
 
-    @Test fun handleBasalStatusUpdateWhenBasalTypeIsAbsoluteTempAndSameExpectedTemporaryBasalInfoThenExpectNoPumpSync() {
+    @Test fun handleBasalStatusUpdateWhenBasalTypeIsAbsoluteTempAndSameExpectedTemporaryBasalInfoThenExpectNoPumpSync() = runTest {
         // Inputs
         val basalType = BasalType.ABSOLUTE_TEMP
         val basalRate = 0.5
@@ -232,7 +249,7 @@ class MedtrumPumpTest : MedtrumTestBase() {
         assertThat(medtrumPump.lastBasalStartTime).isEqualTo(basalStartTime)
     }
 
-    @Test fun handleBasalStatusUpdateWhenBasalTypeIsAbsoluteTempAndNoTemporaryBasalInfoThenExpectNewData() {
+    @Test fun handleBasalStatusUpdateWhenBasalTypeIsAbsoluteTempAndNoTemporaryBasalInfoThenExpectNewData() = runTest {
         // Inputs
         val basalType = BasalType.ABSOLUTE_TEMP
         val basalRate = 0.5
@@ -266,7 +283,7 @@ class MedtrumPumpTest : MedtrumTestBase() {
         // Expected values
         verify(pumpSync).syncTemporaryBasalWithPumpId(
             timestamp = basalStartTime,
-            rate = basalRate,
+            rate = PumpRate(basalRate),
             duration = T.mins(4800L).msecs(),
             isAbsolute = true,
             type = null,
@@ -283,7 +300,164 @@ class MedtrumPumpTest : MedtrumTestBase() {
         assertThat(medtrumPump.lastBasalStartTime).isEqualTo(basalStartTime)
     }
 
-    @Test fun handleBasalStatusUpdateWhenBasalTypeIsRelativeTempAndTemporaryBasalInfoThenExpectNewData() {
+    // When a stopped bolus is set to 0 U. The case these pin: a stopped SMB, or a bolus stopped with no link, was
+    // set to 0 U while the patch gave insulin, and IOB did not count it until the history read.
+
+    private fun stopBolus(confirmed: Boolean, delivered: Double) {
+        medtrumPump.bolusAmountDelivered = 0.0 // as setBolus does before it sends the bolus
+        if (delivered > 0) medtrumPump.handleBolusStatusUpdate(bolusType = 0, bolusCompleted = false, amountDelivered = delivered)
+        medtrumPump.bolusStopConfirmed = confirmed
+        medtrumPump.bolusStopped = true
+    }
+
+    @Test fun aBolusStoppedAndConfirmedBeforeAnyInsulinGaveNothing() {
+        stopBolus(confirmed = true, delivered = 0.0)
+
+        assertThat(medtrumPump.stoppedBolusGaveNothing()).isTrue()
+    }
+
+    @Test fun aBolusStoppedAfterThePatchGaveSomeInsulinKeepsItsDose() {
+        // Also a stopped SMB: the queue clears the shared progress, but the patch reported 0.1 U
+        stopBolus(confirmed = true, delivered = 0.1)
+
+        assertThat(medtrumPump.stoppedBolusGaveNothing()).isFalse()
+    }
+
+    @Test fun aBolusStoppedWithNoLinkKeepsItsDose() {
+        // No cancel was sent, the patch gives the full dose
+        stopBolus(confirmed = false, delivered = 0.0)
+
+        assertThat(medtrumPump.stoppedBolusGaveNothing()).isFalse()
+    }
+
+    @Test fun aBolusNotStoppedKeepsItsDose() {
+        medtrumPump.bolusAmountDelivered = 0.0
+
+        assertThat(medtrumPump.stoppedBolusGaveNothing()).isFalse()
+    }
+
+    // The queue closes the link and a new command comes some ms later. The case these pin: the connect
+    // started at once, and the late end of the old link then set the new connect back to idle.
+
+    @Test fun aConnectWaitsWhileTheOldLinkIsClosing() {
+        whenever(dateUtil.now()).thenReturn(now)
+        medtrumPump.startDisconnect()
+
+        whenever(dateUtil.now()).thenReturn(now + 100)
+        assertThat(medtrumPump.connectionState).isEqualTo(ConnectionState.DISCONNECTING)
+        assertThat(medtrumPump.disconnectInProgress()).isTrue()
+    }
+
+    @Test fun aConnectGoesOnWhenTheOldLinkIsClosed() {
+        whenever(dateUtil.now()).thenReturn(now)
+        medtrumPump.startDisconnect()
+        medtrumPump.connectionState = ConnectionState.DISCONNECTED // the end of the old link
+
+        whenever(dateUtil.now()).thenReturn(now + 100)
+        assertThat(medtrumPump.disconnectInProgress()).isFalse()
+    }
+
+    @Test fun aConnectGoesOnWhenTheEndOfTheOldLinkNeverCame() {
+        whenever(dateUtil.now()).thenReturn(now)
+        medtrumPump.startDisconnect()
+
+        whenever(dateUtil.now()).thenReturn(now + T.secs(5).msecs())
+        assertThat(medtrumPump.disconnectInProgress()).isFalse()
+    }
+
+    @Test fun withNoDisconnectAConnectDoesNotWait() {
+        medtrumPump.connectionState = ConnectionState.DISCONNECTED
+
+        assertThat(medtrumPump.disconnectInProgress()).isFalse()
+    }
+
+    // At local midnight the patch ends its running basal record and starts a new one, with the same
+    // rate and the same end. The case these pin: a temporary basal from 23:43 for 120 minutes. The
+    // part from 00:00 got 4800 minutes, so the loop did not send a new one before 01:43.
+
+    private val midnight = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    private val sentStart = midnight - T.mins(17).msecs()
+    private val sentEnd = sentStart + T.mins(120).msecs()
+
+    private fun runningTemporaryBasal(duration: Long = sentEnd - sentStart) = PumpSync.PumpState.TemporaryBasal(
+        timestamp = sentStart,
+        duration = duration,
+        rate = 1.5,
+        isAbsolute = true,
+        type = PumpSync.TemporaryBasalType.NORMAL,
+        id = 1L,
+        pumpId = sentStart,
+        pumpType = PumpType.MEDTRUM_300U,
+        pumpSerial = medtrumPump.pumpSN.toString(radix = 16)
+    )
+
+    /** The patch reports the temporary basal that AAPS sent, then the record it starts at [newStart]. */
+    private suspend fun reportSentThenNewRecord(newStart: Long, newRate: Double = 1.5, running: PumpSync.PumpState.TemporaryBasal = runningTemporaryBasal()) {
+        medtrumPump.deviceType = ModelType.MD8301.value
+        whenever(pumpSync.expectedPumpState()).thenReturn(
+            PumpSync.PumpState(temporaryBasal = running, extendedBolus = null, bolus = null, profile = null, serialNumber = "someSerialNumber")
+        )
+        medtrumPump.handleBasalStatusUpdate(BasalType.ABSOLUTE_TEMP, 1.5, 10, 1L, sentStart, sentStart + 1000)
+        medtrumPump.handleBasalStatusUpdate(BasalType.ABSOLUTE_TEMP, newRate, 11, 1L, newStart, newStart + 1000)
+    }
+
+    private suspend fun verifyNewRecord(start: Long, duration: Long, type: PumpSync.TemporaryBasalType?, rate: Double = 1.5) {
+        verify(pumpSync).syncTemporaryBasalWithPumpId(
+            timestamp = start,
+            rate = PumpRate(rate),
+            duration = duration,
+            isAbsolute = true,
+            type = type,
+            pumpId = start,
+            pumpType = PumpType.MEDTRUM_300U,
+            pumpSerial = medtrumPump.pumpSN.toString(radix = 16)
+        )
+    }
+
+    @Test fun aTemporaryBasalContinuedAtMidnightKeepsItsEnd() = runTest {
+        reportSentThenNewRecord(newStart = midnight)
+
+        verifyNewRecord(midnight, sentEnd - midnight, PumpSync.TemporaryBasalType.NORMAL)
+        assertThat(medtrumPump.lastBasalDuration).isEqualTo(103)
+    }
+
+    @Test fun aNewRecordNotAtMidnightGetsTheFakeDuration() = runTest {
+        reportSentThenNewRecord(newStart = midnight + 1000)
+
+        verifyNewRecord(midnight + 1000, T.mins(MedtrumPump.FAKE_TBR_LENGTH).msecs(), null)
+    }
+
+    @Test fun aNewRecordAtMidnightWithAnotherRateGetsTheFakeDuration() = runTest {
+        reportSentThenNewRecord(newStart = midnight, newRate = 2.0)
+
+        verifyNewRecord(midnight, T.mins(MedtrumPump.FAKE_TBR_LENGTH).msecs(), null, rate = 2.0)
+    }
+
+    @Test fun aNewRecordAtMidnightAfterTheEndGetsTheFakeDuration() = runTest {
+        reportSentThenNewRecord(newStart = midnight, running = runningTemporaryBasal(duration = T.mins(17).msecs()))
+
+        verifyNewRecord(midnight, T.mins(MedtrumPump.FAKE_TBR_LENGTH).msecs(), null)
+    }
+
+    @Test fun aNewRecordAtMidnightDuringTheFakeTemporaryBasalGetsTheFakeDuration() = runTest {
+        reportSentThenNewRecord(newStart = midnight, running = runningTemporaryBasal(duration = T.mins(MedtrumPump.FAKE_TBR_LENGTH).msecs()))
+
+        verifyNewRecord(midnight, T.mins(MedtrumPump.FAKE_TBR_LENGTH).msecs(), null)
+    }
+
+    @Test fun aNewRecordAtMidnightWithNoPreviousReportGetsTheFakeDuration() = runTest {
+        // After an app restart the driver does not know what the patch reported before
+        medtrumPump.deviceType = ModelType.MD8301.value
+        whenever(pumpSync.expectedPumpState()).thenReturn(
+            PumpSync.PumpState(temporaryBasal = runningTemporaryBasal(), extendedBolus = null, bolus = null, profile = null, serialNumber = "someSerialNumber")
+        )
+
+        medtrumPump.handleBasalStatusUpdate(BasalType.ABSOLUTE_TEMP, 1.5, 11, 1L, midnight, midnight + 1000)
+
+        verifyNewRecord(midnight, T.mins(MedtrumPump.FAKE_TBR_LENGTH).msecs(), null)
+    }
+
+    @Test fun handleBasalStatusUpdateWhenBasalTypeIsRelativeTempAndTemporaryBasalInfoThenExpectNewData() = runTest {
         // Inputs
         val basalType = BasalType.RELATIVE_TEMP
         val basalRate = 0.5
@@ -321,7 +495,7 @@ class MedtrumPumpTest : MedtrumTestBase() {
         val adjustedBasalRate = (basalRate / medtrumPump.baseBasalRate) * 100
         verify(pumpSync).syncTemporaryBasalWithPumpId(
             timestamp = basalStartTime,
-            rate = adjustedBasalRate,
+            rate = PumpRate(adjustedBasalRate),
             duration = duration,
             isAbsolute = false,
             type = temporaryBasalInfo.type,
@@ -338,7 +512,7 @@ class MedtrumPumpTest : MedtrumTestBase() {
         assertThat(medtrumPump.lastBasalStartTime).isEqualTo(basalStartTime)
     }
 
-    @Test fun handleBasalStatusUpdateWhenBasalTypeIsSuspendedThenExpectNewData() {
+    @Test fun handleBasalStatusUpdateWhenBasalTypeIsSuspendedThenExpectNewData() = runTest {
         // Inputs
         val basalType = BasalType.SUSPEND_MORE_THAN_MAX_PER_DAY
         val basalRate = 0.0
@@ -370,7 +544,7 @@ class MedtrumPumpTest : MedtrumTestBase() {
         // Expected values
         verify(pumpSync).syncTemporaryBasalWithPumpId(
             timestamp = basalStartTime,
-            rate = basalRate,
+            rate = PumpRate(basalRate),
             duration = T.mins(4800L).msecs(),
             isAbsolute = true,
             type = PumpSync.TemporaryBasalType.PUMP_SUSPEND,
@@ -387,7 +561,7 @@ class MedtrumPumpTest : MedtrumTestBase() {
         assertThat(medtrumPump.lastBasalStartTime).isEqualTo(basalStartTime)
     }
 
-    @Test fun handleBasalStatusUpdateWhenBasalTypeIsATypeIsSuspendedAndSameExpectedTemporaryBasalInfoThenExpectNoPumpSync() {
+    @Test fun handleBasalStatusUpdateWhenBasalTypeIsATypeIsSuspendedAndSameExpectedTemporaryBasalInfoThenExpectNoPumpSync() = runTest {
         // Inputs
         val basalType = BasalType.SUSPEND_MORE_THAN_MAX_PER_DAY
         val basalRate = 0.0
@@ -433,7 +607,7 @@ class MedtrumPumpTest : MedtrumTestBase() {
         assertThat(medtrumPump.lastBasalStartTime).isEqualTo(basalStartTime)
     }
 
-    @Test fun handleBasalStatusUpdateWhenBasalTypeIsSuspendedAndNewerFakeTBRThenExpectInvalidateAndNewData() {
+    @Test fun handleBasalStatusUpdateWhenBasalTypeIsSuspendedAndNewerFakeTBRThenExpectInvalidateAndNewData() = runTest {
         // Inputs
         val basalType = BasalType.SUSPEND_MORE_THAN_MAX_PER_DAY
         val basalRate = 0.0
@@ -467,7 +641,7 @@ class MedtrumPumpTest : MedtrumTestBase() {
         // Expected values
         verify(pumpSync).syncTemporaryBasalWithPumpId(
             timestamp = basalStartTime,
-            rate = basalRate,
+            rate = PumpRate(basalRate),
             duration = T.mins(4800L).msecs(),
             isAbsolute = true,
             type = PumpSync.TemporaryBasalType.PUMP_SUSPEND,
@@ -484,7 +658,7 @@ class MedtrumPumpTest : MedtrumTestBase() {
         assertThat(medtrumPump.lastBasalStartTime).isEqualTo(basalStartTime)
     }
 
-    @Test fun handleBasalStatusUpdateWhenBasalTypeIsNoneAndThenExpectFakeTBR() {
+    @Test fun handleBasalStatusUpdateWhenBasalTypeIsNoneAndThenExpectFakeTBR() = runTest {
         // Inputs
         val basalType = BasalType.NONE
         val basalRate = 0.0
@@ -512,7 +686,7 @@ class MedtrumPumpTest : MedtrumTestBase() {
         // Expected values
         verify(pumpSync).syncTemporaryBasalWithPumpId(
             timestamp = dateUtil.now(),
-            rate = basalRate,
+            rate = PumpRate(basalRate),
             duration = T.mins(4800L).msecs(),
             isAbsolute = true,
             type = PumpSync.TemporaryBasalType.PUMP_SUSPEND,
@@ -529,7 +703,7 @@ class MedtrumPumpTest : MedtrumTestBase() {
         assertThat(medtrumPump.lastBasalStartTime).isEqualTo(basalStartTime)
     }
 
-    @Test fun handleBasalStatusUpdateWhenBasalTypeIsStandardAndTempBasalExpectedThenExpectSyncStop() {
+    @Test fun handleBasalStatusUpdateWhenBasalTypeIsStandardAndTempBasalExpectedThenExpectSyncStop() = runTest {
         // Inputs
         val basalType = BasalType.STANDARD
         val basalRate = 0.0
@@ -573,7 +747,7 @@ class MedtrumPumpTest : MedtrumTestBase() {
         assertThat(medtrumPump.lastBasalStartTime).isEqualTo(basalStartTime)
     }
 
-    @Test fun handleBasalStatusUpdateWhenBasalTypeIsStandardAndNoTempBasalExpectedThenExpectNoSyncStop() {
+    @Test fun handleBasalStatusUpdateWhenBasalTypeIsStandardAndNoTempBasalExpectedThenExpectNoSyncStop() = runTest {
         // Inputs
         val basalType = BasalType.STANDARD
         val basalRate = 0.0
@@ -650,7 +824,7 @@ class MedtrumPumpTest : MedtrumTestBase() {
         assertThat(medtrumPump.currentSequenceNumber).isEqualTo(sequence)
     }
 
-    @Test fun setFakeTBRIfNotSetWhenNoFakeTBRAlreadyRunningExpectPumpSync() {
+    @Test fun setFakeTBRIfNotSetWhenNoFakeTBRAlreadyRunningExpectPumpSync() = runTest {
         // Inputs
         medtrumPump.deviceType = ModelType.MD8301.value
 
@@ -674,7 +848,7 @@ class MedtrumPumpTest : MedtrumTestBase() {
         // Expected values
         verify(pumpSync).syncTemporaryBasalWithPumpId(
             timestamp = dateUtil.now(),
-            rate = 0.0,
+            rate = PumpRate(0.0),
             duration = T.mins(4800L).msecs(),
             isAbsolute = true,
             type = PumpSync.TemporaryBasalType.PUMP_SUSPEND,
@@ -684,7 +858,7 @@ class MedtrumPumpTest : MedtrumTestBase() {
         )
     }
 
-    @Test fun setFakeTBRIfNotSetWhenFakeTBRAlreadyRunningExpectNoPumpSync() {
+    @Test fun setFakeTBRIfNotSetWhenFakeTBRAlreadyRunningExpectNoPumpSync() = runTest {
         // Inputs
         medtrumPump.deviceType = ModelType.MD8301.value
 
@@ -718,7 +892,7 @@ class MedtrumPumpTest : MedtrumTestBase() {
         )
     }
 
-    @Test fun handleNewPatchCalledWhenSequenceNumberThenExpectPumpSyncCalled() {
+    @Test fun handleNewPatchCalledWhenSequenceNumberThenExpectPumpSyncCalled() = runTest {
         // Inputs
         medtrumPump.currentSequenceNumber = 100
         medtrumPump.syncedSequenceNumber = 99

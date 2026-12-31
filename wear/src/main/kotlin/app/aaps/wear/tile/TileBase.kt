@@ -10,9 +10,13 @@ import androidx.wear.protolayout.ColorBuilders.argb
 import androidx.wear.protolayout.DeviceParametersBuilders.DeviceParameters
 import androidx.wear.protolayout.DeviceParametersBuilders.SCREEN_SHAPE_ROUND
 import androidx.wear.protolayout.DimensionBuilders.SpProp
+import androidx.wear.protolayout.DimensionBuilders.degrees
 import androidx.wear.protolayout.DimensionBuilders.dp
 import androidx.wear.protolayout.DimensionBuilders.sp
+import androidx.wear.protolayout.LayoutElementBuilders.Arc
+import androidx.wear.protolayout.LayoutElementBuilders.ArcText
 import androidx.wear.protolayout.LayoutElementBuilders.Box
+import androidx.wear.protolayout.LayoutElementBuilders.ColorFilter
 import androidx.wear.protolayout.LayoutElementBuilders.Column
 import androidx.wear.protolayout.LayoutElementBuilders.FONT_WEIGHT_BOLD
 import androidx.wear.protolayout.LayoutElementBuilders.FontStyle
@@ -20,6 +24,7 @@ import androidx.wear.protolayout.LayoutElementBuilders.Image
 import androidx.wear.protolayout.LayoutElementBuilders.LayoutElement
 import androidx.wear.protolayout.LayoutElementBuilders.Row
 import androidx.wear.protolayout.LayoutElementBuilders.Spacer
+import androidx.wear.protolayout.LayoutElementBuilders.TEXT_OVERFLOW_ELLIPSIZE_END
 import androidx.wear.protolayout.LayoutElementBuilders.Text
 import androidx.wear.protolayout.ModifiersBuilders.Background
 import androidx.wear.protolayout.ModifiersBuilders.Clickable
@@ -32,6 +37,7 @@ import androidx.wear.tiles.RequestBuilders.ResourcesRequest
 import androidx.wear.tiles.ResourceBuilders
 import androidx.wear.tiles.TileBuilders.Tile
 import androidx.wear.tiles.TileService
+import app.aaps.core.interfaces.di.injectMetroMembers
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.rx.weardata.EventData
 import app.aaps.core.keys.BooleanKey
@@ -39,18 +45,25 @@ import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.wear.R
 import app.aaps.wear.comm.DataLayerListenerServiceWear
 import com.google.common.util.concurrent.ListenableFuture
-import dagger.android.AndroidInjection
+import dev.zacsweers.metro.HasMemberInjections
+import dev.zacsweers.metro.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.guava.future
-import javax.inject.Inject
 import kotlin.math.sqrt
 
+/** Places in the button grid. A longer list shows its first four, in the order the phone sent them. */
+private const val MAX_ACTIONS = 4
 private const val SPACING_ACTIONS = 3f
 private const val ICON_SIZE_FRACTION = 0.4f // Percentage of button diameter
 private val BUTTON_COLOR = R.color.gray_850
+
+/** The icon and the text of a button that cannot be used now. */
+private val DISABLED_CONTENT_COLOR = R.color.gray_700
 private const val LARGE_SCREEN_WIDTH_DP = 210
+private const val FLAVOR_HEADER_HEIGHT_DP = 16f
+private const val FLAVOR_HEADER_TEXT_SIZE_SP = 10f
 
 /**
  * Data source for Wear OS tiles.
@@ -115,6 +128,9 @@ interface TileSource {
  * @param iconRes Drawable resource ID for the button icon
  * @param action Optional event data to pass to the launched activity
  * @param message Optional message string to pass to the launched activity
+ * @param iconTint ARGB colour that replaces the colours of the icon, or null to draw the icon as it is
+ * @param enabled False for a button that cannot be used now. It keeps its place, is drawn gray and has no tap
+ * action. So the other buttons do not move when it can be used again.
  */
 open class Action(
     val buttonText: String? = null,
@@ -123,6 +139,8 @@ open class Action(
     @DrawableRes val iconRes: Int,
     val action: EventData? = null,
     val message: String? = null,
+    val enabled: Boolean = true,
+    val iconTint: Int? = null,
 )
 
 /**
@@ -144,20 +162,35 @@ enum class WearControl {
     DISABLED
 }
 
+@HasMemberInjections
 abstract class TileBase : TileService() {
 
     @Inject lateinit var preferences: Preferences
     @Inject lateinit var aapsLogger: AAPSLogger
 
+    /** The name of the images of this tile. It is the first part of [imagesVersion]. */
     abstract val resourceVersion: String
     abstract val source: TileSource
+
+    /**
+     * The version of the images, as the tile and its images give it to the system. The system keeps the images
+     * of a version, and asks for them again only when the tile gives another version.
+     *
+     * An image has the number of its drawable as its name, and a new build can give a drawable another number,
+     * for example when a drawable is added. With a version that stays the same, the system then looks for the new
+     * number in the old images, and the button has no icon or a wrong one until the user adds the tile again.
+     * So the version has the time of the last install: after each update the system asks for the images again.
+     */
+    private val imagesVersion: String by lazy {
+        "$resourceVersion-${packageManager.getPackageInfo(packageName, 0).lastUpdateTime}"
+    }
 
     private val serviceJob = Job()
     private val serviceScope = CoroutineScope(Dispatchers.IO + serviceJob)
 
-    // Not derived from DaggerService, do injection here
+    // Not derived from WearMetroService, do injection here
     override fun onCreate() {
-        AndroidInjection.inject(this)
+        injectMetroMembers(this)
         super.onCreate()
     }
 
@@ -175,7 +208,7 @@ abstract class TileBase : TileService() {
         val protoTimeline = Timeline.fromLayoutElement(layoutElement)
 
         val tile = Tile.Builder()
-            .setResourcesVersion(resourceVersion)
+            .setResourcesVersion(imagesVersion)
             .setTileTimeline(protoTimeline)
 
         val validFor = validFor()
@@ -200,7 +233,7 @@ abstract class TileBase : TileService() {
     ): ListenableFuture<ResourceBuilders.Resources> = serviceScope.future {
         // Build resources using tiles (Resources are simple references, no complex UI)
         ResourceBuilders.Resources.Builder()
-            .setVersion(resourceVersion)
+            .setVersion(imagesVersion)
             .apply {
                 source.getResourceReferences(resources).forEach { resourceId ->
                     addIdToImageMapping(
@@ -232,11 +265,53 @@ abstract class TileBase : TileService() {
      * - ENABLED state with no actions: Show "No configuration" message
      *
      * @param wearControl Current wear control state
-     * @param actions List of actions to display (0-4 actions)
+     * @param actions List of actions to display; only the first four are drawn
      * @param deviceParameters Screen dimensions and shape
      * @return Layout element to render
      */
     private fun layout(wearControl: WearControl, actions: List<Action>, deviceParameters: DeviceParameters): LayoutElement {
+        val content = contentLayout(wearControl, actions, deviceParameters)
+        return if (deviceParameters.screenShape == SCREEN_SHAPE_ROUND) {
+            // Curved header hugs the round bezel's otherwise-unused corner space (circleDiameter()'s
+            // inscribed-square formula already leaves those corners empty) — overlaid, not stacked,
+            // so it costs no extra room from the button grid below.
+            Box.Builder()
+                .addContent(content)
+                .addContent(curvedFlavorHeader())
+                .build()
+        } else {
+            // No bezel curvature to hug on a square screen — fall back to a plain stacked header.
+            Column.Builder()
+                .addContent(flatFlavorHeader())
+                .addContent(content)
+                .build()
+        }
+    }
+
+    private fun curvedFlavorHeader(): LayoutElement =
+        Arc.Builder()
+            .setAnchorAngle(degrees(0f))
+            .addContent(
+                ArcText.Builder()
+                    .setText(resources.getString(R.string.app_name))
+                    .setFontStyle(flavorFontStyle())
+                    .build()
+            )
+            .build()
+
+    private fun flatFlavorHeader(): LayoutElement =
+        Text.Builder()
+            .setText(resources.getString(R.string.app_name))
+            .setFontStyle(flavorFontStyle())
+            .build()
+
+    private fun flavorFontStyle(): FontStyle =
+        FontStyle.Builder()
+            .setColor(argb(ContextCompat.getColor(baseContext, R.color.flavor_header_color)))
+            .setSize(sp(FLAVOR_HEADER_TEXT_SIZE_SP))
+            .build()
+
+    private fun contentLayout(wearControl: WearControl, actions: List<Action>, deviceParameters: DeviceParameters): LayoutElement {
         if (wearControl == WearControl.DISABLED) {
             return Text.Builder()
                 .setText(resources.getString(R.string.wear_control_not_enabled))
@@ -246,20 +321,23 @@ abstract class TileBase : TileService() {
                 .setText(resources.getString(R.string.wear_control_no_data))
                 .build()
         }
-        if (actions.isNotEmpty()) {
+        // The grid has four places. A source that hands over more (five QuickWizard entries valid at
+        // the same time) used to match none of the arrangements below, and the tile came out blank.
+        val shown = actions.take(MAX_ACTIONS)
+        if (shown.isNotEmpty()) {
             with(Column.Builder()) {
-                if (actions.size == 1 || actions.size == 3) {
-                    addContent(addRowSingle(actions[0], deviceParameters))
+                if (shown.size == 1 || shown.size == 3) {
+                    addContent(addRowSingle(shown[0], deviceParameters))
                 }
-                if (actions.size == 4 || actions.size == 2) {
-                    addContent(addRowDouble(actions[0], actions[1], deviceParameters))
+                if (shown.size == 4 || shown.size == 2) {
+                    addContent(addRowDouble(shown[0], shown[1], deviceParameters))
                 }
-                if (actions.size == 3) {
-                    addContent(addRowDouble(actions[1], actions[2], deviceParameters))
+                if (shown.size == 3) {
+                    addContent(addRowDouble(shown[1], shown[2], deviceParameters))
                 }
-                if (actions.size == 4) {
+                if (shown.size == 4) {
                     addContent(Spacer.Builder().setHeight(dp(SPACING_ACTIONS)).build())
-                    addContent(addRowDouble(actions[2], actions[3], deviceParameters))
+                    addContent(addRowDouble(shown[2], shown[3], deviceParameters))
                 }
                 return build()
             }
@@ -306,7 +384,7 @@ abstract class TileBase : TileService() {
      * - Circular background with diameter calculated for optimal screen fit
      * - Icon scaled to 40% of button diameter
      * - Optional primary and secondary text labels
-     * - Click handler that launches the specified activity
+     * - Click handler that launches the specified activity, only for an enabled action
      * - Accessibility semantics for screen readers
      *
      * @param action Action definition with icon, text, and launch target
@@ -317,29 +395,29 @@ abstract class TileBase : TileService() {
         val circleDiameter = circleDiameter(deviceParameters)
         val text = action.buttonText
         val textSub = action.buttonTextSub
+        val modifiers = Modifiers.Builder()
+            .setBackground(
+                Background.Builder()
+                    .setColor(argb(ContextCompat.getColor(baseContext, BUTTON_COLOR)))
+                    .setCorner(Corner.Builder().setRadius(dp(circleDiameter / 2)).build())
+                    .build()
+            )
+            .setSemantics(
+                Semantics.Builder()
+                    .setContentDescription("$text $textSub")
+                    .build()
+            )
+        if (action.enabled) {
+            modifiers.setClickable(
+                Clickable.Builder()
+                    .setOnClick(doAction(action))
+                    .build()
+            )
+        }
         return Box.Builder()
             .setWidth(dp(circleDiameter))
             .setHeight(dp(circleDiameter))
-            .setModifiers(
-                Modifiers.Builder()
-                    .setBackground(
-                        Background.Builder()
-                            .setColor(argb(ContextCompat.getColor(baseContext, BUTTON_COLOR)))
-                            .setCorner(Corner.Builder().setRadius(dp(circleDiameter / 2)).build())
-                            .build()
-                    )
-                    .setSemantics(
-                        Semantics.Builder()
-                            .setContentDescription("$text $textSub")
-                            .build()
-                    )
-                    .setClickable(
-                        Clickable.Builder()
-                            .setOnClick(doAction(action))
-                            .build()
-                    )
-                    .build()
-            )
+            .setModifiers(modifiers.build())
             .addContent(addTextContent(action, deviceParameters))
             .build()
     }
@@ -349,10 +427,16 @@ abstract class TileBase : TileService() {
         val iconSize = dp(circleDiameter * ICON_SIZE_FRACTION)
         val text = action.buttonText
         val textSub = action.buttonTextSub
+        val textColor = argb(ContextCompat.getColor(baseContext, if (action.enabled) R.color.white else DISABLED_CONTENT_COLOR))
         val image = Image.Builder()
             .setWidth(iconSize)
             .setHeight(iconSize)
             .setResourceId(action.iconRes.toString())
+            // The tint draws the whole icon in one colour, so a disabled icon loses its own colours
+            .apply {
+                val tint = if (action.enabled) action.iconTint?.let { argb(it) } else textColor
+                if (tint != null) setColorFilter(ColorFilter.Builder().setTint(tint).build())
+            }
             .build()
 
         if (text == null && textSub == null) {
@@ -365,10 +449,12 @@ abstract class TileBase : TileService() {
             col.addContent(
                 Text.Builder()
                     .setText(text)
+                    // A name that the user wrote can be too long for the button
+                    .setOverflow(TEXT_OVERFLOW_ELLIPSIZE_END)
                     .setFontStyle(
                         FontStyle.Builder()
                             .setWeight(FONT_WEIGHT_BOLD)
-                            .setColor(argb(ContextCompat.getColor(baseContext, R.color.white)))
+                            .setColor(textColor)
                             .setSize(buttonTextSize(deviceParameters, text))
                             .build()
                     )
@@ -379,9 +465,10 @@ abstract class TileBase : TileService() {
             col.addContent(
                 Text.Builder()
                     .setText(textSub)
+                    .setOverflow(TEXT_OVERFLOW_ELLIPSIZE_END)
                     .setFontStyle(
                         FontStyle.Builder()
-                            .setColor(argb(ContextCompat.getColor(baseContext, R.color.white)))
+                            .setColor(textColor)
                             .setSize(buttonTextSize(deviceParameters, textSub))
                             .build()
                     )
@@ -408,9 +495,11 @@ abstract class TileBase : TileService() {
      * @param deviceParameters Screen dimensions and shape
      * @return Button diameter in DP
      */
-    private fun circleDiameter(deviceParameters: DeviceParameters) = when (deviceParameters.screenShape) {
+    private fun circleDiameter(deviceParameters: DeviceParameters): Float = when (deviceParameters.screenShape) {
+        // Round: curved header overlays the already-unused inscribed-square corners — no reduction needed.
         SCREEN_SHAPE_ROUND -> ((sqrt(2f) - 1) * deviceParameters.screenHeightDp) - (2 * SPACING_ACTIONS)
-        else               -> 0.5f * deviceParameters.screenHeightDp - SPACING_ACTIONS
+        // Square: flat header is stacked above the grid, so it does need reserved space.
+        else               -> 0.5f * (deviceParameters.screenHeightDp - FLAVOR_HEADER_HEIGHT_DP) - SPACING_ACTIONS
     }
 
     private fun buttonTextSize(deviceParameters: DeviceParameters, text: String): SpProp {

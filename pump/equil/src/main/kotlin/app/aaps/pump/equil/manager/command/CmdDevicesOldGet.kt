@@ -3,7 +3,8 @@ package app.aaps.pump.equil.manager.command
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.keys.interfaces.Preferences
-import app.aaps.pump.equil.EquilConst
+import app.aaps.core.utils.notify
+import app.aaps.pump.equil.EquilSupport
 import app.aaps.pump.equil.database.EquilHistoryRecord
 import app.aaps.pump.equil.manager.EquilCmdModel
 import app.aaps.pump.equil.manager.EquilManager
@@ -19,7 +20,8 @@ class CmdDevicesOldGet(
     equilManager: EquilManager
 ) : BaseSetting(System.currentTimeMillis(), aapsLogger, preferences, equilManager) {
 
-    private var firmwareVersion = 0f
+    /** "major.minor", null until the pump has answered. */
+    private var firmwareVersion: String? = null
 
     init {
         port = "0E0E"
@@ -116,26 +118,24 @@ class CmdDevicesOldGet(
         return null
     }
 
-    override fun decode(): EquilResponse? {
+    override fun decode(): EquilResponse {
         val reqModel = decodeModel()
         val data = Utils.hexStringToBytes(reqModel.ciphertext!!)
         val fv = data[12].toString() + "." + data[13]
-        firmwareVersion = fv.toFloat()
-        aapsLogger.debug(
-            LTag.PUMPCOMM, "CmdDevicesOldGet====" +
-                Utils.bytesToHex(data) + "========" + firmwareVersion + "===" + (firmwareVersion < EquilConst.EQUIL_SUPPORT_LEVEL)
-        )
+        firmwareVersion = fv
+        equilManager.setFirmwareVersion(fv)
+        aapsLogger.debug(LTag.PUMPCOMM, "CmdDevicesOldGet====" + Utils.bytesToHex(data) + "========" + fv)
         reqModel.ciphertext = Utils.bytesToHex(getNextData())
         synchronized(this) {
             cmdSuccess = true
-            (this as Object).notify()
+            notify()
         }
         return responseCmd(reqModel, "0000" + reqModel.code)
     }
 
     override fun decodeModel(): EquilCmdModel {
         val equilCmdModel = EquilCmdModel()
-        val list: MutableList<Byte?> = ArrayList<Byte?>()
+        val list: MutableList<Byte?> = ArrayList()
         var index = 0
         for (b in response!!.send) {
             if (index == 0) {
@@ -162,25 +162,17 @@ class CmdDevicesOldGet(
     override fun decodeConfirmData(data: ByteArray) {
         val value = Utils.bytesToInt(data[7], data[6])
         val fv = data[18].toString() + "." + data[19]
-        firmwareVersion = fv.toFloat()
-        aapsLogger.debug(
-            LTag.PUMPCOMM, ("CmdDevicesOldGet====" +
-                Utils.bytesToHex(data) + "=====" + value + "===" + firmwareVersion + "===="
-                + (firmwareVersion < EquilConst.EQUIL_SUPPORT_LEVEL))
-        )
+        firmwareVersion = fv
+        equilManager.setFirmwareVersion(fv)
+        aapsLogger.debug(LTag.PUMPCOMM, "CmdDevicesOldGet====" + Utils.bytesToHex(data) + "=====" + value + "===" + fv)
         synchronized(this) {
             cmdSuccess = true
-            (this as Object).notify()
+            notify()
         }
     }
 
-    fun isSupport(serialNumber: String): Boolean {
-        val firstChar = serialNumber.firstOrNull()?.uppercaseChar()
-        return when (firstChar) {
-            in EquilManager.VERSION_CHECK_SERIAL_PREFIXES -> firmwareVersion >= EquilConst.EQUIL_SUPPORT_LEVEL
-            else -> true
-        }
-    }
+    /** Whether AAPS supports the pump with [serialNumber] and the firmware it reported, see [EquilSupport]. */
+    fun isSupport(serialNumber: String): Boolean = EquilSupport.isSupported(serialNumber, firmwareVersion)
 
     override fun getEventType(): EquilHistoryRecord.EventType? = null
 }

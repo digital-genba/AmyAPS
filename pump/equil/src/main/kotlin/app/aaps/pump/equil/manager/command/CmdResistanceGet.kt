@@ -3,6 +3,7 @@ package app.aaps.pump.equil.manager.command
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.keys.interfaces.Preferences
+import app.aaps.core.utils.notify
 import app.aaps.pump.equil.database.EquilHistoryRecord
 import app.aaps.pump.equil.manager.AESUtil
 import app.aaps.pump.equil.manager.EquilManager
@@ -38,6 +39,17 @@ class CmdResistanceGet(
     override fun decodeConfirmData(data: ByteArray) {
         val value = Utils.bytesToInt(data[7], data[6])
         val resistanceThreshold = equilManager.getResistanceThreshold()
+        if (resistanceThreshold == null) {
+            // A pump AAPS does not support: its threshold is not known. "Not reached" would make the fill push on, so
+            // the read fails and the fill stops.
+            aapsLogger.error(LTag.PUMPCOMM, "CmdResistanceGet: resistance=$value, no threshold, the pump is not supported")
+            enacted = false
+            synchronized(this) {
+                failed = true
+                notify()
+            }
+            return
+        }
         cmdSuccess = true
         enacted = value >= resistanceThreshold
         aapsLogger.debug(
@@ -45,7 +57,7 @@ class CmdResistanceGet(
             "CmdResistanceGet: resistance=$value, threshold=$resistanceThreshold, enacted=$enacted (pin ${if (enacted) "REACHED" else "NOT reached"} piston)"
         )
         synchronized(this) {
-            (this as Object).notify()
+            notify()
         }
     }
 
